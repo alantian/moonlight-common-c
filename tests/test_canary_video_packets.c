@@ -600,6 +600,9 @@ int main(void) {
     static const struct { const char* name; int client, host; bool timing; } configs[] = {
         {"timing, packet size as requested", 1392, 1392, true},
         {"no timing, packet size as requested", 1392, 1392, false},
+        {"timing, host packetsize cap 1008 < 1392", 1392, 1008, true},
+        {"timing, host packetsize cap 500 < 1024", 1024, 500, true},
+        {"no timing, host packetsize cap 1008 < 1392", 1392, 1008, false},
     };
     char name[160];
     srand(1);
