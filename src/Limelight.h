@@ -137,6 +137,10 @@ void LiInitializeStreamConfiguration(PSTREAM_CONFIGURATION streamConfig);
 // such buffer. Other PyroWave picture data is BUFFER_TYPE_PICDATA.
 #define BUFFER_TYPE_RECORD_START 0x05
 
+// Compatibility alias for code ported from MoreOrLessSoftware/moonlight-android.
+// Note: unlike that fork, BUFFER_TYPE_LOST entries carry zero-filled data, never NULL.
+#define BUFFER_TYPE_MISSING BUFFER_TYPE_LOST
+
 typedef struct _LENTRY {
     // Pointer to the next entry or NULL if this is the last entry
     struct _LENTRY* next;
@@ -269,13 +273,25 @@ typedef struct _DECODE_UNIT {
 #define VIDEO_FORMAT_MPEG2           0x00010000 // MPEG-2/H.262 video (Sunshine protocol extension)
 #define VIDEO_FORMAT_H263P           0x00040000 // H.263+ video (Sunshine protocol extension)
 
-// PyroWave intra-only GPU wavelet codec (Sunshine extension). The values match
-// the Aurora/Solarflare implementation. Every frame is independently decodable;
-// see moonlight-qt docs/pyrowave-protocol.md for the wire format.
-#define VIDEO_FORMAT_PYROWAVE           0x010000 // PyroWave 8-bit 4:2:0
-#define VIDEO_FORMAT_PYROWAVE_444       0x020000 // PyroWave 8-bit 4:4:4
-#define VIDEO_FORMAT_PYROWAVE_HDR10     0x040000 // PyroWave 10-bit 4:2:0 (HDR10 on HDR displays)
-#define VIDEO_FORMAT_PYROWAVE_HDR10_444 0x080000 // PyroWave 10-bit 4:4:4
+// PyroWave intra-only GPU wavelet codec (Sunshine/Vibeshine extension). Every
+// frame is independently decodable; see Vibeshine docs/pyrowave-protocol.md for
+// the wire format.
+//
+// These VIDEO_FORMAT values are client-local (they never go on the wire). Nonary's
+// fork used 0x10000..0x80000, which upstream has since assigned to MPEG-2/H.263+,
+// so alantian/moonlight-common-c moves them to 0x01000000..0x08000000 (the same
+// range karsyboy/moonlight-common-c uses). Clients ported from Nonary/moonlight-qt
+// or MoreOrLessSoftware/moonlight-android must use these names, never literals.
+// On the wire, PyroWave still uses SCM_PYROWAVE* (0x00800000..) and
+// bitStreamFormat 3; see SCM_PYROWAVE below for how the overlap is resolved.
+#define VIDEO_FORMAT_PYROWAVE           0x01000000 // PyroWave 8-bit 4:2:0
+#define VIDEO_FORMAT_PYROWAVE_444       0x02000000 // PyroWave 8-bit 4:4:4
+#define VIDEO_FORMAT_PYROWAVE_HDR10     0x04000000 // PyroWave 10-bit 4:2:0 (HDR10 on HDR displays)
+#define VIDEO_FORMAT_PYROWAVE_HDR10_444 0x08000000 // PyroWave 10-bit 4:4:4
+
+// Compatibility aliases for code ported from MoreOrLessSoftware/moonlight-android
+#define VIDEO_FORMAT_PYROWAVE_10BIT     VIDEO_FORMAT_PYROWAVE_HDR10
+#define VIDEO_FORMAT_PYROWAVE_10BIT_444 VIDEO_FORMAT_PYROWAVE_HDR10_444
 
 // Masks for clients to use to match video codecs without profile-specific details.
 #define VIDEO_FORMAT_MASK_H264     0x0000000F
@@ -283,9 +299,9 @@ typedef struct _DECODE_UNIT {
 #define VIDEO_FORMAT_MASK_AV1      0x0000F000
 #define VIDEO_FORMAT_MASK_MPEG2    0x00010000
 #define VIDEO_FORMAT_MASK_H263P    0x00040000
-#define VIDEO_FORMAT_MASK_PYROWAVE 0x0F0000
-#define VIDEO_FORMAT_MASK_10BIT    0xCAA00
-#define VIDEO_FORMAT_MASK_YUV444   0xACC04
+#define VIDEO_FORMAT_MASK_PYROWAVE 0x0F000000
+#define VIDEO_FORMAT_MASK_10BIT    (0x0000AA00 | VIDEO_FORMAT_PYROWAVE_HDR10 | VIDEO_FORMAT_PYROWAVE_HDR10_444)
+#define VIDEO_FORMAT_MASK_YUV444   (0x0000CC04 | VIDEO_FORMAT_PYROWAVE_444 | VIDEO_FORMAT_PYROWAVE_HDR10_444)
 
 // PyroWave bitstream identity (first 8 hex digits of the pyrowave commit the
 // codec was vendored from). The bitstream has no version field of its own, so
@@ -613,10 +629,23 @@ void LiInitializeConnectionCallbacks(PCONNECTION_LISTENER_CALLBACKS clCallbacks)
 #define SCM_AV1_HIGH10_444  0x00400000 // Sunshine extension
 #define SCM_MPEG2           0x00800000 // Sunshine protocol extension
 #define SCM_H263P           0x02000000 // Sunshine protocol extension
-#define SCM_PYROWAVE           0x00800000 // Sunshine extension
-#define SCM_PYROWAVE_444       0x01000000 // Sunshine extension
-#define SCM_PYROWAVE_HDR10     0x02000000 // Sunshine extension
-#define SCM_PYROWAVE_HDR10_444 0x04000000 // Sunshine extension
+
+// PyroWave capability bits as advertised by Vibeshine (and Aurora/Polaris).
+// SCM_PYROWAVE and SCM_PYROWAVE_HDR10 share their values with upstream's
+// SCM_MPEG2 and SCM_H263P. The bits alone therefore do NOT mean PyroWave:
+// moonlight-common-c only negotiates PyroWave when the RTSP DESCRIBE response
+// also carries the PyroWave markers (a=rtpmap:<pt> PYROWAVE/90000 and/or
+// a=x-ss-pyrowave.bitstream:<id>); see LiIsHostPyroWaveCapable(). Before the
+// handshake, SCM_MASK_PYROWAVE_UNAMBIGUOUS (bits upstream has not assigned,
+// always set together with the others by Vibeshine) is the best hint.
+#define SCM_PYROWAVE           0x00800000 // Vibeshine extension (== SCM_MPEG2 on upstream Sunshine)
+#define SCM_PYROWAVE_444       0x01000000 // Vibeshine extension
+#define SCM_PYROWAVE_HDR10     0x02000000 // Vibeshine extension (== SCM_H263P on upstream Sunshine)
+#define SCM_PYROWAVE_HDR10_444 0x04000000 // Vibeshine extension
+
+// Compatibility aliases for code ported from MoreOrLessSoftware/moonlight-android
+#define SCM_PYROWAVE_10BIT     SCM_PYROWAVE_HDR10
+#define SCM_PYROWAVE_10BIT_444 SCM_PYROWAVE_HDR10_444
 
 // SCM masks to identify various codec capabilities
 #define SCM_MASK_H264     (SCM_H264 | SCM_H264_HIGH8_444)
@@ -625,8 +654,11 @@ void LiInitializeConnectionCallbacks(PCONNECTION_LISTENER_CALLBACKS clCallbacks)
 #define SCM_MASK_MPEG2    SCM_MPEG2
 #define SCM_MASK_H263P    SCM_H263P
 #define SCM_MASK_PYROWAVE (SCM_PYROWAVE | SCM_PYROWAVE_444 | SCM_PYROWAVE_HDR10 | SCM_PYROWAVE_HDR10_444)
-#define SCM_MASK_10BIT    (SCM_HEVC_MAIN10 | SCM_HEVC_REXT10_444 | SCM_AV1_MAIN10 | SCM_AV1_HIGH10_444 | SCM_PYROWAVE_HDR10 | SCM_PYROWAVE_HDR10_444)
-#define SCM_MASK_YUV444   (SCM_H264_HIGH8_444 | SCM_HEVC_REXT8_444 | SCM_HEVC_REXT10_444 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444 | SCM_PYROWAVE_444 | SCM_PYROWAVE_HDR10_444)
+#define SCM_MASK_PYROWAVE_UNAMBIGUOUS (SCM_PYROWAVE_444 | SCM_PYROWAVE_HDR10_444)
+// The 10-bit/4:4:4 masks deliberately exclude the PyroWave bits: SCM_PYROWAVE_HDR10
+// is SCM_H263P on upstream hosts, so including it would misreport HDR support.
+#define SCM_MASK_10BIT    (SCM_HEVC_MAIN10 | SCM_HEVC_REXT10_444 | SCM_AV1_MAIN10 | SCM_AV1_HIGH10_444)
+#define SCM_MASK_YUV444   (SCM_H264_HIGH8_444 | SCM_HEVC_REXT8_444 | SCM_HEVC_REXT10_444 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444)
 
 typedef struct _SERVER_INFORMATION {
     // Server host name or IP address in text form
