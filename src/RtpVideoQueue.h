@@ -57,6 +57,13 @@ typedef struct _RTP_VIDEO_QUEUE {
     uint32_t fecPercentage;
     uint32_t nextContiguousSequenceNumber;
     uint32_t missingPackets; // # of holes behind receivedHighestSequenceNumber
+    // Length of the longest packet received in this FEC block (RTP header included).
+    // Every Sunshine shard, data or parity, is sent at the same length, so this is
+    // the host's actual packet size. It is below StreamConfig.packetSize when the
+    // host caps packet size (Sunshine/Vibeshine `packetsize`), which nothing in the
+    // protocol announces. FEC recovery and PyroWave stand-ins must use it.
+    int bufferPacketLength;
+    bool loggedSmallerHostPackets;
     bool useFastQueuePath;
     bool reportedLostFrame;
 

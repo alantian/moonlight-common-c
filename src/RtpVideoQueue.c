@@ -317,6 +317,16 @@ static int reconstructFrame(PRTP_VIDEO_QUEUE queue) {
     int receiveSize = StreamConfig.packetSize + MAX_RTP_HEADER_SIZE;
     int packetBufferSize = receiveSize + sizeof(RTPV_QUEUE_ENTRY);
 
+    // The host computed parity over its own packet size, which can be smaller than the
+    // size we negotiated if the host caps it. Recovering over the negotiated size would
+    // still decode correctly (Reed-Solomon works per byte column) but every recovered
+    // shard would carry trailing zeros, which corrupts the bitstream mid-frame.
+    int shardSize = queue->bufferPacketLength;
+    LC_ASSERT(shardSize > 0 && shardSize <= receiveSize);
+    if (shardSize <= 0 || shardSize > receiveSize) {
+        shardSize = receiveSize;
+    }
+
 #ifdef FEC_VALIDATION_MODE
     // Choose a packet to drop
     unsigned int dropIndex = rand() % queue->bufferDataPackets;
@@ -347,8 +357,8 @@ static int reconstructFrame(PRTP_VIDEO_QUEUE queue) {
         marks[index] = 0;
 
         //Set padding to zero
-        if (entry->length < receiveSize) {
-            memset(&packets[index][entry->length], 0, receiveSize - entry->length);
+        if (entry->length < shardSize) {
+            memset(&packets[index][entry->length], 0, shardSize - entry->length);
         }
 
         entry = entry->next;
@@ -365,7 +375,7 @@ static int reconstructFrame(PRTP_VIDEO_QUEUE queue) {
         }
     }
 
-    ret = reed_solomon_decode(rs, packets, marks, totalPackets, receiveSize);
+    ret = reed_solomon_decode(rs, packets, marks, totalPackets, shardSize);
 
     // We should always provide enough parity to recover the missing data successfully.
     // If this fails, something is probably wrong with our FEC state.
@@ -410,7 +420,7 @@ cleanup_packets:
                     // Check the packet contents if this was our known drop
                     PNV_VIDEO_PACKET droppedNvPacket = (PNV_VIDEO_PACKET)(((char*)droppedRtpPacket) + dataOffset);
                     int droppedDataLength = droppedRtpPacketLength - dataOffset - sizeof(*nvPacket);
-                    int recoveredDataLength = StreamConfig.packetSize - sizeof(*nvPacket);
+                    int recoveredDataLength = shardSize - dataOffset - sizeof(*nvPacket);
                     int j;
                     int recoveryErrors = 0;
 
@@ -480,7 +490,7 @@ cleanup_packets:
                 // it may be a legitimate part of the H.264 bytestream.
 
                 LC_ASSERT(isBefore16(rtpPacket->sequenceNumber, queue->bufferFirstParitySequenceNumber));
-                queuePacket(queue, queueEntry, rtpPacket, StreamConfig.packetSize + dataOffset, false, true);
+                queuePacket(queue, queueEntry, rtpPacket, shardSize, false, true);
             } else if (packets[i] != NULL) {
                 free(packets[i]);
             }
@@ -658,7 +668,9 @@ static bool completeBlockWithLostPackets(PRTP_VIDEO_QUEUE queue, const char* rea
 
         PRTPV_QUEUE_ENTRY lostEntry = (PRTPV_QUEUE_ENTRY)&buffer[receiveSize];
         lostEntry->packet = rtpPacket;
-        lostEntry->length = StreamConfig.packetSize + dataOffset;
+        // Same length as the shards the host actually sent, so record offsets that
+        // clients derive from buffer lengths stay aligned after the hole.
+        lostEntry->length = queue->bufferPacketLength;
         lostEntry->isParity = false;
         lostEntry->isLost = true;
         lostEntry->prev = NULL;
@@ -967,6 +979,7 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
         queue->receivedParityPackets = 0;
         queue->receivedHighestSequenceNumber = 0;
         queue->missingPackets = 0;
+        queue->bufferPacketLength = 0;
         queue->useFastQueuePath = true;
         queue->reportedLostFrame = false;
         queue->bufferDataPackets = (nvPacket->fecInfo & 0xFFC00000) >> 22;
@@ -998,11 +1011,22 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
     LC_ASSERT_VT(fecCurrentBlockNumber == queue->multiFecCurrentBlockNumber);
     LC_ASSERT_VT(((nvPacket->multiFecBlocks >> 6) & 0x3) == queue->multiFecLastBlockNumber);
 
-    LC_ASSERT_VT((nvPacket->flags & FLAG_EOF) || length - dataOffset == StreamConfig.packetSize);
+    // Non-final shards fill the host's packet size, which may be below ours (see bufferPacketLength)
+    LC_ASSERT_VT((nvPacket->flags & FLAG_EOF) || length - dataOffset <= StreamConfig.packetSize);
     if (!queuePacket(queue, packetEntry, packet, length, !isBefore16(packet->sequenceNumber, queue->bufferFirstParitySequenceNumber), false)) {
         return RTPF_RET_REJECTED;
     }
     else {
+        if (length > queue->bufferPacketLength) {
+            queue->bufferPacketLength = length;
+        }
+        if (!queue->loggedSmallerHostPackets && !(nvPacket->flags & FLAG_EOF) &&
+                length - dataOffset < StreamConfig.packetSize) {
+            queue->loggedSmallerHostPackets = true;
+            Limelog("Host sends %d byte video packets (requested %d); FEC uses the host's size\n",
+                    length - dataOffset, StreamConfig.packetSize);
+        }
+
         // Update total missing packet count
         if (queue->pendingFecBlockList.count == 1) {
             // Initialize counts and highest seqnum on the first packet

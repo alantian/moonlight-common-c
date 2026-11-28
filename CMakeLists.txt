@@ -98,6 +98,12 @@ if (BUILD_ABI_REGRESSION_TESTS)
   target_link_libraries(test_video_merge PRIVATE moonlight-common-c enet)
   add_test(NAME video_merge COMMAND test_video_merge)
 
+  add_executable(test_canary_video_packets tests/test_canary_video_packets.c)
+  target_compile_definitions(test_canary_video_packets PRIVATE $<TARGET_PROPERTY:moonlight-common-c,COMPILE_DEFINITIONS>)
+  target_include_directories(test_canary_video_packets PRIVATE $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
+  target_link_libraries(test_canary_video_packets PRIVATE moonlight-common-c enet)
+  add_test(NAME canary_video_packets COMMAND test_canary_video_packets)
+
   add_executable(test_pyrowave_negotiation tests/test_pyrowave_negotiation.c src/VideoFormats.c)
   target_include_directories(test_pyrowave_negotiation PRIVATE $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
   add_test(NAME pyrowave_negotiation COMMAND test_pyrowave_negotiation)

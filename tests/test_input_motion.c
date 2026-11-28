@@ -21,10 +21,17 @@ int main(void) {
           currentGamepadSensorState[3][LI_MOTION_TYPE_ACCEL - 1].z == 3.0f, "events land in their own slots");
     check(currentGamepadSensorState[2][MAX_MOTION_EVENTS - 1].x == 0.0f, "the neighbouring controller's state is untouched");
 
-    // Controller numbers are 0..15; a negative one survived the signed modulus and indexed before the table.
-    check(LiSendMultiControllerEvent(-1, 1, 0, 0, 0, 0, 0, 0, 0) == -3, "controller -1 is rejected");
-    check(LiSendMultiControllerEvent(-16, 1, 0, 0, 0, 0, 0, 0, 0) == -3, "controller -16 is rejected");
-    check(LiSendMultiControllerEvent(-32768, 1, 0, 0, 0, 0, 0, 0, 0) == -3, "controller -32768 is rejected");
+    // The controller number is a uint8_t (upstream a1aa0a1), so it cannot be negative. Larger
+    // values are reduced to a valid slot rather than rejected: modulo 4 for GFE (this fixture
+    // starts as GFE 7.1.431) and modulo MAX_GAMEPADS for Sunshine (checked below).
+    check(LiSendMultiControllerEvent(4, 1, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+          currentQueuedControllerPacket[0] != NULL &&
+          currentQueuedControllerPacket[0]->packet.multiController.controllerNumber == LE16(0),
+          "GFE: controller 4 wraps to slot 0");
+    check(LiSendMultiControllerEvent(UINT8_MAX, 1, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+          currentQueuedControllerPacket[3] != NULL &&
+          currentQueuedControllerPacket[3]->packet.multiController.controllerNumber == LE16(3),
+          "GFE: controller 255 wraps to slot 3");
     check(LiSendMultiControllerEvent(0, 1, 0x1000, 0, 0, 0, 0, 0, 0) == 0, "controller 0 is queued");
     check(LiSendMultiControllerEvent(15, 0x8000, 0, 0, 0, 0, 0, 0, 0) == 0, "controller 15 is queued");
 
@@ -38,6 +45,16 @@ int main(void) {
     check(LiSendMultiControllerEvent(2, 4, 0, 255, 0, 0, 0, 0, 0) == 0 &&
           currentQueuedControllerPacket[2] != pressed && pressed->packet.multiController.buttonFlags2 != 0,
           "physical click release cannot coalesce away a press with unchanged analog triggers");
+
+    // Sunshine: 16 slots, anything past them wraps inside the table.
+    check(LiSendMultiControllerEvent(MAX_GAMEPADS + 5, 1, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+          currentQueuedControllerPacket[5] != NULL &&
+          currentQueuedControllerPacket[5]->packet.multiController.controllerNumber == LE16(5),
+          "Sunshine: controller 21 wraps to slot 5");
+    check(LiSendMultiControllerEvent(UINT8_MAX, 1, 0, 0, 0, 0, 0, 0, 0) == 0 &&
+          currentQueuedControllerPacket[15] != NULL &&
+          currentQueuedControllerPacket[15]->packet.multiController.controllerNumber == LE16(15),
+          "Sunshine: controller 255 wraps to slot 15");
 
     initialized = false;
     // No sender thread is started by this fixture; close both queues explicitly.
