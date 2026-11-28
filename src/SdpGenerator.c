@@ -569,17 +569,17 @@ static PSDP_OPTION getAttributesList(char*urlSafeAddr) {
         snprintf(payloadStr, sizeof(payloadStr), "%d", AudioPacketDuration);
         err |= addAttributeString(&optionHead, "x-nv-aqos.packetDuration", payloadStr);
     }
-
-    // Only set after the host offered this codec in DESCRIBE and the app opted in
-    if (NegotiatedAudioCodec != AUDIO_CODEC_OPUS) {
-        err |= addAttributeString(&optionHead, "x-ss-audio-codec-accept", getAudioCodecSdpName(NegotiatedAudioCodec));
-    }
     else {
         // 5 ms duration for legacy servers
         AudioPacketDuration = 5;
 
         // High quality audio mode not supported on legacy servers
         HighQualitySurroundEnabled = false;
+    }
+
+    // Only set after the host offered this codec in DESCRIBE and the app opted in
+    if (NegotiatedAudioCodec != AUDIO_CODEC_OPUS) {
+        err |= addAttributeString(&optionHead, "x-ss-audio-codec-accept", getAudioCodecSdpName(NegotiatedAudioCodec));
     }
 
     if (AppVersionQuad[0] >= 7) {
