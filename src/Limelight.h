@@ -1267,6 +1267,13 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata);
 // Valid after the RTSP handshake. This is a Sunshine protocol extension.
 const char* LiGetHostPyroWaveBitstreamId(void);
 
+// Returns true if the host offered PyroWave in its RTSP DESCRIBE response: it set
+// SCM_PYROWAVE and its SDP carried "PYROWAVE/90000" and/or "x-ss-pyrowave.bitstream".
+// SCM_PYROWAVE alone means SCM_MPEG2 on upstream Sunshine hosts and is not enough.
+// Valid after the RTSP handshake (e.g. from DecoderRendererSetup()). Added by
+// alantian/moonlight-common-c.
+bool LiIsHostPyroWaveCapable(void);
+
 
 
 // This function requests an IDR frame from the host. Typically this is done using DR_NEED_IDR, but clients

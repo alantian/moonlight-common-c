@@ -24,6 +24,7 @@ static uint32_t encryptionSequenceNumber;
 
 // PyroWave bitstream identity from the DESCRIBE response ("" when absent)
 static char hostPyroWaveBitstreamId[32];
+static bool hostPyroWaveCapable;
 
 static SOCKET sock = INVALID_SOCKET;
 static ENetHost* client;
@@ -939,6 +940,10 @@ const char* LiGetHostPyroWaveBitstreamId(void) {
     return hostPyroWaveBitstreamId;
 }
 
+bool LiIsHostPyroWaveCapable(void) {
+    return hostPyroWaveCapable;
+}
+
 bool parseSdpAttributeToUInt(const char* payload, const char* name, uint32_t* val) {
     // Find the entry for the specified attribute name
     const char* attribute = strstr(payload, name);
@@ -1006,6 +1011,9 @@ bool captureTimingSupportedBySdp(const char* payload) {
 int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
     int ret;
     bool pyrowaveVersionFallback = false;
+
+    hostPyroWaveCapable = false;
+    hostPyroWaveBitstreamId[0] = '\0';
 
     LC_ASSERT(RtspPortNumber != 0);
 
@@ -1155,16 +1163,22 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
         parseSdpAttributeToToken(response.payload, "x-ss-pyrowave.bitstream",
                                  hostPyroWaveBitstreamId, sizeof(hostPyroWaveBitstreamId));
 
+        // SCM_PYROWAVE is SCM_MPEG2 on upstream Sunshine, so the host is only
+        // PyroWave-capable when its DESCRIBE response carries the PyroWave markers.
+        hostPyroWaveCapable = (serverInfo->serverCodecModeSupport & SCM_PYROWAVE) &&
+            isPyroWaveOfferedBySdp(response.payload);
+
         // Amaterasu probes the extension for each launch. Its SDP advertises
         // a bitstream revision only when this ticket can use PyroWave.
-        // Older Sunshine hosts may omit it, so retain their capability rule.
         const bool launchScopedOffer = strstr(response.payload, "\r\ns=Amaterasu\r\n") != NULL;
         const bool wantsPyroWave = (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) != 0;
-        const bool offeredPyroWave = (serverInfo->serverCodecModeSupport & SCM_PYROWAVE) &&
+        const bool offeredPyroWave = hostPyroWaveCapable &&
             (!launchScopedOffer || strcmp(hostPyroWaveBitstreamId, PYROWAVE_BITSTREAM_ID) == 0);
         const bool pyrowaveFallback = wantsPyroWave && launchScopedOffer && !offeredPyroWave;
-        // Formats considered by the standard (non-PyroWave) codec negotiation
-        int standardVideoFormats = StreamConfig.supportedVideoFormats & ~VIDEO_FORMAT_MASK_PYROWAVE;
+        int negotiableVideoFormats = StreamConfig.supportedVideoFormats;
+        if (!offeredPyroWave) {
+            negotiableVideoFormats &= ~VIDEO_FORMAT_MASK_PYROWAVE;
+        }
         if (pyrowaveFallback) {
             pyrowaveVersionFallback = hostPyroWaveBitstreamId[0] != '\0' &&
                 strcmp(hostPyroWaveBitstreamId, PYROWAVE_BITSTREAM_ID) != 0;
@@ -1172,9 +1186,9 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             // The launch's HDR mode was chosen using this same client mask.
             // Only negotiate an HDR-capable substitute for an HDR launch.
             if (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) {
-                standardVideoFormats &= VIDEO_FORMAT_AV1_MAIN10 | VIDEO_FORMAT_AV1_HIGH10_444 |
-                                        VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_H265_REXT10_444;
-                if (chooseVideoFormat(standardVideoFormats, serverInfo->serverCodecModeSupport, response.payload) == 0) {
+                negotiableVideoFormats &= VIDEO_FORMAT_AV1_MAIN10 | VIDEO_FORMAT_AV1_HIGH10_444 |
+                                          VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_H265_REXT10_444;
+                if (chooseVideoFormat(negotiableVideoFormats, serverInfo->serverCodecModeSupport, response.payload) == 0) {
                     Limelog("No compatible 10-bit codec in the launch offer\n");
                     freeMessage(&response);
                     ret = 406;
@@ -1182,20 +1196,16 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
                 }
             }
         }
-        if (wantsPyroWave && offeredPyroWave) {
-            if ((serverInfo->serverCodecModeSupport & SCM_PYROWAVE_HDR10_444) && (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_PYROWAVE_HDR10_444)) {
-                NegotiatedVideoFormat = VIDEO_FORMAT_PYROWAVE_HDR10_444;
-            }
-            else if ((serverInfo->serverCodecModeSupport & SCM_PYROWAVE_HDR10) && (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_PYROWAVE_HDR10)) {
-                NegotiatedVideoFormat = VIDEO_FORMAT_PYROWAVE_HDR10;
-            }
-            else if ((serverInfo->serverCodecModeSupport & SCM_PYROWAVE_444) && (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_PYROWAVE_444)) {
-                NegotiatedVideoFormat = VIDEO_FORMAT_PYROWAVE_444;
-            }
-            else {
-                NegotiatedVideoFormat = VIDEO_FORMAT_PYROWAVE;
-            }
 
+        NegotiatedVideoFormat = chooseVideoFormat(negotiableVideoFormats,
+                                                  serverInfo->serverCodecModeSupport, response.payload);
+        if (NegotiatedVideoFormat == 0) {
+            Limelog("No mutually supported video codec found in RTSP DESCRIBE response\n");
+            ret = -1;
+            goto Exit;
+        }
+
+        if (NegotiatedVideoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
             if (hostPyroWaveBitstreamId[0] == '\0') {
                 Limelog("PyroWave host did not advertise its bitstream revision (expected %s)\n", PYROWAVE_BITSTREAM_ID);
             }
@@ -1204,14 +1214,9 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
                         hostPyroWaveBitstreamId, PYROWAVE_BITSTREAM_ID);
             }
         }
-        else {
-            NegotiatedVideoFormat = chooseVideoFormat(standardVideoFormats,
-                                                      serverInfo->serverCodecModeSupport, response.payload);
-            if (NegotiatedVideoFormat == 0) {
-                Limelog("No mutually supported video codec found in RTSP DESCRIBE response\n");
-                ret = -1;
-                goto Exit;
-            }
+        else if (wantsPyroWave && (serverInfo->serverCodecModeSupport & SCM_PYROWAVE) && !hostPyroWaveCapable) {
+            Limelog("Host sets SCM bit 0x%08x without PyroWave DESCRIBE markers (upstream MPEG-2); not using PyroWave\n",
+                    SCM_PYROWAVE);
         }
 
         if ((NegotiatedVideoFormat & VIDEO_FORMAT_MASK_H264) &&

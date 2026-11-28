@@ -448,7 +448,9 @@ static PSDP_OPTION getAttributesList(char*urlSafeAddr) {
         err |= addAttributeString(&optionHead, "x-nv-video[0].videoEncoderSlicesPerFrame", payloadStr);
 
         if (NegotiatedVideoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
-            err |= addAttributeString(&optionHead, "x-nv-vqos[0].bitStreamFormat", "3");
+            // Only reached after the host's DESCRIBE carried the PyroWave markers
+            snprintf(payloadStr, sizeof(payloadStr), "%d", getVideoBitStreamFormat(NegotiatedVideoFormat));
+            err |= addAttributeString(&optionHead, "x-nv-vqos[0].bitStreamFormat", payloadStr);
 
             // Aurora-compatible attributes: their presence tells PyroWave hosts that
             // we parse record framing. We never ask for their adaptive modes.

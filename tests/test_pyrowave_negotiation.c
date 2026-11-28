@@ -1,0 +1,48 @@
+// PyroWave shares SCM bits and bitStreamFormat 3 with upstream MPEG-2/H.263+.
+// Check that codec selection only picks PyroWave when the DESCRIBE markers exist.
+#include "../src/VideoFormats.h"
+#include <stdio.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "%d: %s\n", __LINE__, #x); return 1; } } while (0)
+
+static const char* stockMpeg2Sdp =
+    "v=0\r\ns=Sunshine\r\na=rtpmap:98 MPV/90000\r\n";
+static const char* vibeshineSdp =
+    "v=0\r\ns=Sunshine\r\na=rtpmap:99 PYROWAVE/90000\r\na=x-ss-pyrowave.bitstream:186f0393\r\n";
+static const char* bitstreamOnlySdp =
+    "v=0\r\ns=Amaterasu\r\na=x-ss-pyrowave.bitstream:186f0393\r\n";
+
+int main(void) {
+    const int pyrowaveScm = SCM_H264 | SCM_MASK_PYROWAVE;
+    const int pyrowaveClient = VIDEO_FORMAT_H264 | VIDEO_FORMAT_PYROWAVE | VIDEO_FORMAT_PYROWAVE_HDR10;
+
+    // Local format bits no longer overlap upstream's MPEG-2/H.263+ bits.
+    CHECK((VIDEO_FORMAT_MASK_PYROWAVE & (VIDEO_FORMAT_MASK_MPEG2 | VIDEO_FORMAT_MASK_H263P |
+                                         VIDEO_FORMAT_MASK_H264 | VIDEO_FORMAT_MASK_H265 |
+                                         VIDEO_FORMAT_MASK_AV1)) == 0);
+    CHECK((SCM_MASK_10BIT & SCM_H263P) == 0);
+
+    CHECK(!isPyroWaveOfferedBySdp(stockMpeg2Sdp));
+    CHECK(isPyroWaveOfferedBySdp(vibeshineSdp));
+    CHECK(isPyroWaveOfferedBySdp(bitstreamOnlySdp));
+
+    // Stock Sunshine with mpeg2_mode=2 advertises 0x00800000: never PyroWave.
+    CHECK(chooseVideoFormat(pyrowaveClient, SCM_H264 | SCM_MPEG2, stockMpeg2Sdp) == VIDEO_FORMAT_H264);
+    CHECK(chooseVideoFormat(VIDEO_FORMAT_MPEG2, SCM_H264 | SCM_MPEG2, stockMpeg2Sdp) == VIDEO_FORMAT_MPEG2);
+    CHECK(getVideoBitStreamFormat(VIDEO_FORMAT_MPEG2) == 3);
+
+    // Vibeshine with PyroWave enabled.
+    CHECK(chooseVideoFormat(pyrowaveClient, pyrowaveScm, vibeshineSdp) == VIDEO_FORMAT_PYROWAVE_HDR10);
+    CHECK(chooseVideoFormat(VIDEO_FORMAT_H264 | VIDEO_FORMAT_PYROWAVE, pyrowaveScm, vibeshineSdp) == VIDEO_FORMAT_PYROWAVE);
+    CHECK(chooseVideoFormat(VIDEO_FORMAT_H264 | VIDEO_FORMAT_PYROWAVE_444, pyrowaveScm, vibeshineSdp) == VIDEO_FORMAT_PYROWAVE_444);
+    CHECK(getVideoBitStreamFormat(VIDEO_FORMAT_PYROWAVE_HDR10_444) == 3);
+
+    // An MPEG-2 client never gets MPEG-2 from Vibeshine's PyroWave bits (no MPV rtpmap).
+    CHECK(chooseVideoFormat(VIDEO_FORMAT_H264 | VIDEO_FORMAT_MPEG2, pyrowaveScm, vibeshineSdp) == VIDEO_FORMAT_H264);
+
+    // Stock clients are unaffected.
+    CHECK(chooseVideoFormat(VIDEO_FORMAT_H264, pyrowaveScm, vibeshineSdp) == VIDEO_FORMAT_H264);
+
+    puts("pyrowave negotiation ok");
+    return 0;
+}

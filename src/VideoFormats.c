@@ -6,9 +6,33 @@
 
 #include <string.h>
 
+bool isPyroWaveOfferedBySdp(const char* sdpPayload) {
+    return sdpPayload != NULL &&
+        (strstr(sdpPayload, " PYROWAVE/90000") != NULL ||
+         strstr(sdpPayload, "a=x-ss-pyrowave.bitstream:") != NULL);
+}
+
 int chooseVideoFormat(int supportedVideoFormats, int serverCodecModeSupport, const char* sdpPayload) {
     if (sdpPayload == NULL) {
         return 0;
+    }
+
+    // PyroWave is an explicit client opt-in, so it takes precedence when offered.
+    // Its SCM bits overlap upstream's MPEG-2/H.263+ bits, so the DESCRIBE markers
+    // are required as well; without them SCM_PYROWAVE means SCM_MPEG2.
+    if ((supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) && (serverCodecModeSupport & SCM_PYROWAVE) &&
+            isPyroWaveOfferedBySdp(sdpPayload)) {
+        if ((supportedVideoFormats & VIDEO_FORMAT_PYROWAVE_HDR10_444) && (serverCodecModeSupport & SCM_PYROWAVE_HDR10_444)) {
+            return VIDEO_FORMAT_PYROWAVE_HDR10_444;
+        }
+        if ((supportedVideoFormats & VIDEO_FORMAT_PYROWAVE_HDR10) && (serverCodecModeSupport & SCM_PYROWAVE_HDR10)) {
+            return VIDEO_FORMAT_PYROWAVE_HDR10;
+        }
+        if ((supportedVideoFormats & VIDEO_FORMAT_PYROWAVE_444) && (serverCodecModeSupport & SCM_PYROWAVE_444)) {
+            return VIDEO_FORMAT_PYROWAVE_444;
+        }
+        // As in Nonary/moonlight-common-c, any PyroWave opt-in implies 8-bit 4:2:0 support
+        return VIDEO_FORMAT_PYROWAVE;
     }
 
     if (strstr(sdpPayload, "AV1/90000") != NULL) {
@@ -82,6 +106,12 @@ int getVideoBitStreamFormat(int videoFormat) {
         case VIDEO_FORMAT_AV1_HIGH10_444:
             return 2;
         case VIDEO_FORMAT_MPEG2:
+            return 3;
+        case VIDEO_FORMAT_PYROWAVE:
+        case VIDEO_FORMAT_PYROWAVE_444:
+        case VIDEO_FORMAT_PYROWAVE_HDR10:
+        case VIDEO_FORMAT_PYROWAVE_HDR10_444:
+            // Vibeshine's PyroWave bitStreamFormat; only negotiated after the DESCRIBE markers
             return 3;
         case VIDEO_FORMAT_H263P:
             return 4;
