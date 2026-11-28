@@ -100,6 +100,19 @@ typedef struct _STREAM_CONFIGURATION {
     // in /launch and /resume requests.
     char remoteInputAesKey[16];
     char remoteInputAesIv[16];
+
+    // Request independent PyroWave compression only after checking host support.
+    // Zero preserves the normal intra-only PyroWave stream.
+    int pyrowaveCompression;
+
+    // Routed client wired-link speed in Mbps, used by PyroWave host pacing.
+    // Zero means unknown; other codecs do not advertise this value.
+    int pyrowaveLinkMbps;
+
+    // Highest frame pace in Mbps that calibration kept within its loss limit.
+    // The host paces PyroWave frames at this rate instead of its default
+    // link headroom. Zero means uncalibrated; only sent for PyroWave.
+    int pyrowavePaceMbps;
 } STREAM_CONFIGURATION, *PSTREAM_CONFIGURATION;
 
 // Use this function to zero the stream configuration when allocated on the stack or heap
@@ -113,6 +126,17 @@ void LiInitializeStreamConfiguration(PSTREAM_CONFIGURATION streamConfig);
 #define BUFFER_TYPE_PPS      0x02
 #define BUFFER_TYPE_VPS      0x03
 
+// A zero-filled buffer standing in for a packet that never arrived. Only
+// PyroWave frames carry these: every PyroWave frame is independent, so a frame
+// with missing packets is still delivered and the decoder salvages the rest.
+// The buffer has the length the lost packet's payload would have had.
+#define BUFFER_TYPE_LOST     0x04
+
+// PyroWave picture data whose first byte starts a record, as flagged by the
+// host (vibeshine). After a lost record header, parsing resumes at the next
+// such buffer. Other PyroWave picture data is BUFFER_TYPE_PICDATA.
+#define BUFFER_TYPE_RECORD_START 0x05
+
 typedef struct _LENTRY {
     // Pointer to the next entry or NULL if this is the last entry
     struct _LENTRY* next;
@@ -123,7 +147,8 @@ typedef struct _LENTRY {
     // Size of data in bytes (never <= 0)
     int length;
 
-    // Buffer type (listed above, only set for H.264 and HEVC formats)
+    // Buffer type (listed above, only set for H.264 and HEVC formats, except
+    // BUFFER_TYPE_LOST and BUFFER_TYPE_RECORD_START which PyroWave frames carry)
     int bufferType;
 } LENTRY, *PLENTRY;
 
@@ -191,6 +216,15 @@ typedef struct _DECODE_UNIT {
     // Note: This is not currently parsed from the actual bitstream, so if your
     // client has access to a bitstream parser, prefer that over this field.
     uint8_t colorspace;
+
+    // PyroWave only: the number of leading buffers (RTP packets) that hold the
+    // sequence header and the coarsest wavelet level, as the host announced it
+    // in the frame header, or 0 if it did not. A frame that lost any of them
+    // cannot be decoded; a loss after them only blurs part of the picture.
+    uint16_t pyrowaveCriticalPackets;
+
+    // Host-monotonic capture start in microseconds, or zero when unavailable.
+    uint64_t captureStartHostUs;
 } DECODE_UNIT, *PDECODE_UNIT;
 
 // Specifies that the audio stream should be encoded in stereo (default)
@@ -235,14 +269,35 @@ typedef struct _DECODE_UNIT {
 #define VIDEO_FORMAT_MPEG2           0x00010000 // MPEG-2/H.262 video (Sunshine protocol extension)
 #define VIDEO_FORMAT_H263P           0x00040000 // H.263+ video (Sunshine protocol extension)
 
+// PyroWave intra-only GPU wavelet codec (Sunshine extension). The values match
+// the Aurora/Solarflare implementation. Every frame is independently decodable;
+// see moonlight-qt docs/pyrowave-protocol.md for the wire format.
+#define VIDEO_FORMAT_PYROWAVE           0x010000 // PyroWave 8-bit 4:2:0
+#define VIDEO_FORMAT_PYROWAVE_444       0x020000 // PyroWave 8-bit 4:4:4
+#define VIDEO_FORMAT_PYROWAVE_HDR10     0x040000 // PyroWave 10-bit 4:2:0 (HDR10 on HDR displays)
+#define VIDEO_FORMAT_PYROWAVE_HDR10_444 0x080000 // PyroWave 10-bit 4:4:4
+
 // Masks for clients to use to match video codecs without profile-specific details.
-#define VIDEO_FORMAT_MASK_H264   0x0000000F
-#define VIDEO_FORMAT_MASK_H265   0x00000F00
-#define VIDEO_FORMAT_MASK_AV1    0x0000F000
-#define VIDEO_FORMAT_MASK_MPEG2  0x00010000
-#define VIDEO_FORMAT_MASK_H263P  0x00040000
-#define VIDEO_FORMAT_MASK_10BIT  0x0000AA00
-#define VIDEO_FORMAT_MASK_YUV444 0x0000CC04
+#define VIDEO_FORMAT_MASK_H264     0x0000000F
+#define VIDEO_FORMAT_MASK_H265     0x00000F00
+#define VIDEO_FORMAT_MASK_AV1      0x0000F000
+#define VIDEO_FORMAT_MASK_MPEG2    0x00010000
+#define VIDEO_FORMAT_MASK_H263P    0x00040000
+#define VIDEO_FORMAT_MASK_PYROWAVE 0x0F0000
+#define VIDEO_FORMAT_MASK_10BIT    0xCAA00
+#define VIDEO_FORMAT_MASK_YUV444   0xACC04
+
+// PyroWave bitstream identity (first 8 hex digits of the pyrowave commit the
+// codec was vendored from). The bitstream has no version field of its own, so
+// Sunshine hosts advertise theirs in the RTSP DESCRIBE response.
+#define PYROWAVE_BITSTREAM_ID "186f0393"
+
+// x-ss-video[0].pyrowaveFeatures bits sent in the RTSP ANNOUNCE.
+// Partial-frame decoding needs no bit: a record-framed client always decodes
+// what arrives, and 0x2 (once reserved for it) is ignored by hosts.
+#define PYROWAVE_FEATURE_RECORD_FRAMING 0x1 // Parses record framing with padding records
+#define PYROWAVE_FEATURE_COMPRESSION         0x8 // Independent LZ4 detail groups; no frame references
+#define PYROWAVE_COMPRESSION_VERSION         1
 
 // If set in the renderer capabilities field, this flag will cause audio/video data to
 // be submitted directly from the receive thread. This should only be specified if the
@@ -491,6 +546,40 @@ typedef void(*ConnListenerSetAdaptiveTriggers)(uint16_t controllerNumber, uint8_
 // This callback is invoked to set a controller's RGB LED (if present).
 typedef void(*ConnListenerSetControllerLED)(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t b);
 
+// Bounded haptic PCM callback on the control receive thread. Must not block.
+// Data is borrowed for the duration of the callback; copy before returning.
+// Only advertise LI_CCAP_HAPTICS_PCM for controllers with a working renderer.
+typedef void(*ConnListenerControllerHaptics)(uint16_t controllerNumber, uint32_t sequence, const uint8_t* pcm, uint16_t frames);
+
+// Bounded controller speaker PCM callback. The callback must copy the borrowed
+// samples before returning and must not block the control receive thread.
+// Only advertise LI_CCAP_PS_SPEAKER_PCM for controllers with a working
+// speaker renderer.
+typedef void (*ConnListenerControllerSpeakerPcm)(
+    uint16_t controllerNumber, uint64_t speakerOwner, uint32_t generation, uint32_t sequence,
+    uint64_t samplePosition, uint16_t flags, const uint8_t *pcm,
+    uint16_t frames);
+
+// Vibepollo extension: a Steam Controller (2026) haptic output report the host's virtual
+// controller received, for a client that drives the real controller's pads. `report` is the
+// report as the host wrote it, its id first (0x80 rumble, 0x81 pulse, 0x82 command, 0x83 LFO
+// tone, 0x84 log sweep, 0x85 script), `length` bytes long. Sent only to clients that set
+// LI_CCAP_STEAM_HAPTIC; such a client gets no ConnListenerRumble() for these reports.
+#define STEAM_HAPTIC_REPORT_MAX 12
+typedef void(*ConnListenerSteamHaptic)(uint16_t controllerNumber, uint8_t length, const uint8_t *report);
+
+// Vibepollo extension: a Steam Controller (2026) settings write the host's virtual controller
+// received on its control channel, for a client that drives the real controller. `command` is
+// 0x87 (SET_SETTINGS_VALUES) with `count` (id, lo, hi) triples in `triples`, at most
+// STEAM_SETTINGS_TRIPLES_MAX per callback (a longer write arrives as several callbacks, in
+// order), or 0x8E (LOAD_DEFAULT_SETTINGS) with count 0. Sent only to clients that set
+// LI_CCAP_STEAM_SETTINGS. The client decides which ids reach its controller.
+#define STEAM_SETTINGS_TRIPLES_MAX 9
+#define STEAM_SETTINGS_PAYLOAD_SIZE (STEAM_SETTINGS_TRIPLES_MAX * 3)
+#define STEAM_SETTINGS_SET_VALUES 0x87
+#define STEAM_SETTINGS_LOAD_DEFAULTS 0x8E
+typedef void(*ConnListenerSteamSettings)(uint16_t controllerNumber, uint8_t command, uint8_t count, const uint8_t *triples);
+
 typedef struct _CONNECTION_LISTENER_CALLBACKS {
     ConnListenerStageStarting stageStarting;
     ConnListenerStageComplete stageComplete;
@@ -505,6 +594,7 @@ typedef struct _CONNECTION_LISTENER_CALLBACKS {
     ConnListenerSetMotionEventState setMotionEventState;
     ConnListenerSetControllerLED setControllerLED;
     ConnListenerSetAdaptiveTriggers setAdaptiveTriggers;
+    ConnListenerControllerHaptics controllerHaptics;
 } CONNECTION_LISTENER_CALLBACKS, *PCONNECTION_LISTENER_CALLBACKS;
 
 // Use this function to zero the connection callbacks when allocated on the stack or heap
@@ -523,15 +613,20 @@ void LiInitializeConnectionCallbacks(PCONNECTION_LISTENER_CALLBACKS clCallbacks)
 #define SCM_AV1_HIGH10_444  0x00400000 // Sunshine extension
 #define SCM_MPEG2           0x00800000 // Sunshine protocol extension
 #define SCM_H263P           0x02000000 // Sunshine protocol extension
+#define SCM_PYROWAVE           0x00800000 // Sunshine extension
+#define SCM_PYROWAVE_444       0x01000000 // Sunshine extension
+#define SCM_PYROWAVE_HDR10     0x02000000 // Sunshine extension
+#define SCM_PYROWAVE_HDR10_444 0x04000000 // Sunshine extension
 
 // SCM masks to identify various codec capabilities
-#define SCM_MASK_H264   (SCM_H264 | SCM_H264_HIGH8_444)
-#define SCM_MASK_HEVC   (SCM_HEVC | SCM_HEVC_MAIN10 | SCM_HEVC_REXT8_444 | SCM_HEVC_REXT10_444)
-#define SCM_MASK_AV1    (SCM_AV1_MAIN8 | SCM_AV1_MAIN10 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444)
-#define SCM_MASK_MPEG2  SCM_MPEG2
-#define SCM_MASK_H263P  SCM_H263P
-#define SCM_MASK_10BIT  (SCM_HEVC_MAIN10 | SCM_HEVC_REXT10_444 | SCM_AV1_MAIN10 | SCM_AV1_HIGH10_444)
-#define SCM_MASK_YUV444 (SCM_H264_HIGH8_444 | SCM_HEVC_REXT8_444 | SCM_HEVC_REXT10_444 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444)
+#define SCM_MASK_H264     (SCM_H264 | SCM_H264_HIGH8_444)
+#define SCM_MASK_HEVC     (SCM_HEVC | SCM_HEVC_MAIN10 | SCM_HEVC_REXT8_444 | SCM_HEVC_REXT10_444)
+#define SCM_MASK_AV1      (SCM_AV1_MAIN8 | SCM_AV1_MAIN10 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444)
+#define SCM_MASK_MPEG2    SCM_MPEG2
+#define SCM_MASK_H263P    SCM_H263P
+#define SCM_MASK_PYROWAVE (SCM_PYROWAVE | SCM_PYROWAVE_444 | SCM_PYROWAVE_HDR10 | SCM_PYROWAVE_HDR10_444)
+#define SCM_MASK_10BIT    (SCM_HEVC_MAIN10 | SCM_HEVC_REXT10_444 | SCM_AV1_MAIN10 | SCM_AV1_HIGH10_444 | SCM_PYROWAVE_HDR10 | SCM_PYROWAVE_HDR10_444)
+#define SCM_MASK_YUV444   (SCM_H264_HIGH8_444 | SCM_HEVC_REXT8_444 | SCM_HEVC_REXT10_444 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444 | SCM_PYROWAVE_444 | SCM_PYROWAVE_HDR10_444)
 
 typedef struct _SERVER_INFORMATION {
     // Server host name or IP address in text form
@@ -563,6 +658,24 @@ void LiInitializeServerInformation(PSERVER_INFORMATION serverInfo);
 int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig, PCONNECTION_LISTENER_CALLBACKS clCallbacks,
     PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags,
     void* audioContext, int arFlags);
+
+// Like LiStartConnection(), with the controller speaker PCM callback supplied separately.
+// This keeps CONNECTION_LISTENER_CALLBACKS layout compatible with older callers.
+int LiStartConnectionWithSpeakerPcm(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig,
+    PCONNECTION_LISTENER_CALLBACKS clCallbacks, PDECODER_RENDERER_CALLBACKS drCallbacks,
+    PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags, void* audioContext, int arFlags,
+    ConnListenerControllerSpeakerPcm speakerPcmCallback);
+
+// Like LiStartConnectionWithSpeakerPcm(), additionally taking the Steam Controller (2026) callbacks
+// (Vibepollo extension). They are supplied separately for the same reason: CONNECTION_LISTENER_CALLBACKS
+// keeps its V1 layout. Any of the three callbacks may be NULL; a NULL Steam callback drops the
+// corresponding host packets. LiStartConnection() and LiStartConnectionWithSpeakerPcm() clear both
+// Steam callbacks, so a later connection never inherits them.
+int LiStartConnectionWithSteamController(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig,
+    PCONNECTION_LISTENER_CALLBACKS clCallbacks, PDECODER_RENDERER_CALLBACKS drCallbacks,
+    PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags, void* audioContext, int arFlags,
+    ConnListenerControllerSpeakerPcm speakerPcmCallback, ConnListenerSteamHaptic steamHapticCallback,
+    ConnListenerSteamSettings steamSettingsCallback);
 
 // This function stops streaming. This function is not thread-safe.
 void LiStopConnection(void);
@@ -752,6 +865,21 @@ int LiSendUtf8TextEvent(const char *text, unsigned int length);
 #define PADDLE4_FLAG  0x080000
 #define TOUCHPAD_FLAG 0x100000 // Touchpad buttons on Sony controllers
 #define MISC_FLAG     0x200000 // Share/Mic/Capture/Mute buttons on various controllers
+// Moonlight extension (Vibepollo + libvirtualgamepad): capacitive grip sensors of the
+// Steam Controller (2026). Not buttons: they say the controller is being held. Sent only
+// by clients that set LI_CCAP_GRIP_SENSE; stock hosts ignore the upper flag bits.
+#define LEFT_GRIP_TOUCH_FLAG  0x400000
+#define RIGHT_GRIP_TOUCH_FLAG 0x800000
+// Capacitive touch of its sticks (held, not pressed). Sent only by clients that set
+// LI_CCAP_STICK_TOUCH; without it the host derives stick touch from deflection.
+#define LEFT_STICK_TOUCH_FLAG  0x1000000
+#define RIGHT_STICK_TOUCH_FLAG 0x2000000
+// Physical SC2026 pad and trigger clicks (LI_CCAP_SC26_BUTTONS). Keep TOUCHPAD_FLAG
+// alongside the per-pad bits for hosts that predate this extension.
+#define LEFT_PAD_CLICK_FLAG      0x04000000
+#define RIGHT_PAD_CLICK_FLAG     0x08000000
+#define LEFT_TRIGGER_CLICK_FLAG  0x10000000
+#define RIGHT_TRIGGER_CLICK_FLAG 0x20000000
 
 // This function queues a controller event to be sent to the remote server. It will
 // be seen by the computer as the first controller.
@@ -800,6 +928,26 @@ int LiSendMultiControllerEvent(uint8_t controllerNumber, uint16_t activeGamepadM
 #define LI_CCAP_BATTERY_STATE   0x40 // Reports battery state via LiSendControllerBatteryEvent()
 #define LI_CCAP_RGB_LED         0x80 // Can set RGB LED state via ConnListenerSetControllerLED()
 #define LI_CCAP_DUAL_TOUCHPAD  0x100 // Reports touchpad events from 2 separate touchpads
+#define LI_CCAP_GRIP_SENSE     0x200 // Reports capacitive grip touch via LEFT/RIGHT_GRIP_TOUCH_FLAG (Vibepollo extension)
+#define LI_CCAP_STICK_TOUCH    0x400 // Reports capacitive stick touch via LEFT/RIGHT_STICK_TOUCH_FLAG (Vibepollo extension)
+#define LI_CCAP_STEAM_HAPTIC   0x800 // Replays Steam Controller haptic reports via ConnListenerSteamHaptic() (Vibepollo extension)
+// Reports independent physical pad/trigger clicks, including their released state.
+// Grip/stick touch flags are also authoritative from the first state. No packet size change.
+#define LI_CCAP_SC26_BUTTONS   0x1000 // Vibepollo extension; see *_CLICK_FLAG
+#define LI_CCAP_STEAM_SETTINGS 0x2000 // Applies Steam Controller settings writes via ConnListenerSteamSettings() (Vibepollo extension)
+// Shares its bit with LI_CCAP_PS_SPEAKER_PCM (ControllerSpeakerPcm.h). Both are type-scoped: this one is only
+// meaningful on a LI_CTYPE_STEAM arrival, the speaker alias only on LI_CTYPE_PS. Hosts must check the controller
+// type before reading 0x4000. The 16-bit capability field is full after these; a new extension needs another carrier.
+#define LI_CCAP_STEAM_ATTRIBUTES 0x4000 // Sends the real Steam Controller's firmware attributes via LiSendSteamControllerAttributesEvent() (Vibepollo extension)
+
+// Adds a nonzero client allocation/session incarnation before ordinary arrival.
+// Only the new speaker extension uses this binding; legacy arrival is unchanged.
+// Binding and arrival are queued atomically. If only ordinary arrival fits (or
+// optional binding allocation fails), speaker capability is omitted for this
+// allocation. The return value retains legacy MC-fallback error semantics.
+int LiSendControllerSpeakerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepadMask,
+    uint8_t type, uint32_t supportedButtonFlags, uint16_t capabilities, uint64_t speakerOwner);
+
 int LiSendControllerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepadMask, uint8_t type,
                                  uint32_t supportedButtonFlags, uint16_t capabilities);
 
@@ -846,6 +994,50 @@ int LiSendControllerMotionEvent(uint8_t controllerNumber, uint8_t motionType, fl
 #define LI_BATTERY_PERCENTAGE_UNKNOWN 0xFF
 int LiSendControllerBatteryEvent(uint8_t controllerNumber, uint8_t batteryState, uint8_t batteryPercentage);
 
+// Vibepollo extension: the real Steam Controller (2026)'s firmware attributes, read by the client
+// from the controller it is connected to (GET_ATTRIBUTES_VALUES 0x83, GET_DEVICE_INFO 0xF2 sub 0,
+// GET_STRING_ATTRIBUTE 0xAE). A host whose virtual Steam Controller answers Steam's attribute
+// queries echoes them, so Steam sees the real unit's firmware build and offers a firmware update
+// only when the real controller needs one. (Never start that update while streaming: it would
+// target the virtual controller on the host, not the real one.) The host applies a late packet
+// too, so a client may send this after the first input; stock hosts ignore the packet.
+//
+// Which fields of LI_STEAM_CONTROLLER_ATTRIBUTES carry a value read from the controller
+#define LI_SCATTR_FIRMWARE_BUILD_TIME   0x01
+#define LI_SCATTR_BOOTLOADER_BUILD_TIME 0x02
+#define LI_SCATTR_BOARD_REVISION        0x04
+#define LI_SCATTR_CAPABILITIES          0x08
+#define LI_SCATTR_RADIO_FW_BUILD_TIME   0x10
+#define LI_SCATTR_DONGLE_FW_BUILD_TIME  0x20
+#define LI_SCATTR_BUILD_ID              0x40
+#define LI_SCATTR_SERIALS               0x80
+
+// How the client is connected to the real unit (informational)
+#define LI_SCATTR_TRANSPORT_USB  0
+#define LI_SCATTR_TRANSPORT_BLE  1
+#define LI_SCATTR_TRANSPORT_PUCK 2
+
+typedef struct _LI_STEAM_CONTROLLER_ATTRIBUTES {
+    uint8_t  transport;               // LI_SCATTR_TRANSPORT_*
+    uint8_t  validMask;               // LI_SCATTR_* bits
+    uint8_t  reserved[2];             // zero
+    uint32_t firmwareBuildTime;       // GET_ATTRIBUTES tag 4 (unix seconds)
+    uint32_t bootloaderBuildTime;     // tag 10
+    uint32_t boardRevision;           // tag 9
+    uint32_t capabilities;            // tag 2
+    uint32_t radioFirmwareBuildTime;  // tag 5 (0 if absent)
+    uint32_t dongleFirmwareBuildTime; // tag 8 (0 if absent; puck only)
+    char     buildId[16];             // GET_DEVICE_INFO sub 0 build id (12 ASCII chars), NUL padded
+    char     unitSerial[16];          // GET_STRING_ATTRIBUTE tag 1 ("FXA..."), NUL padded
+    char     boardSerial[16];         // GET_STRING_ATTRIBUTE tag 0 ("MXA..."), NUL padded
+} LI_STEAM_CONTROLLER_ATTRIBUTES, *PLI_STEAM_CONTROLLER_ATTRIBUTES;
+
+// Sends the real controller's attributes for a controller previously announced with
+// LiSendControllerArrivalEvent() and LI_CTYPE_STEAM. Reliable, same channel as the arrival event,
+// so it is ordered after it. Strings are truncated to 15 characters, NUL terminated, and
+// non-printable characters become '?'. Only sent to Sunshine-derived hosts; LI_ERR_UNSUPPORTED otherwise.
+int LiSendSteamControllerAttributesEvent(uint8_t controllerNumber, const LI_STEAM_CONTROLLER_ATTRIBUTES* attributes);
+
 // This function queues a vertical scroll event to the remote server.
 // The number of "clicks" is multiplied by WHEEL_DELTA (120) before
 // being sent to the PC.
@@ -867,9 +1059,31 @@ int LiSendHighResHScrollEvent(short scrollAmount);
 // It should only ever be compared with the return value from a previous call to itself.
 uint64_t LiGetMicroseconds(void);
 
+// Convert the host's capture clock into LiGetMicroseconds() coordinates.
+// Under a valid mapping, client time = host time + offsetUs.
+// True when this connection negotiated the optional host capture timestamps.
+bool LiIsCaptureTimingEnabled(void);
+
+bool LiGetCaptureClockOffset(int64_t* offsetUs, uint64_t* uncertaintyUs);
+void LiResetCaptureClock(void);
+
 // This function returns a time in milliseconds with an implementation-defined epoch.
 // It should only ever be compared with the return value from a previous call to itself.
 uint64_t LiGetMillis(void);
+
+// PyroWave only. Called on the video receive thread with the RTP timestamp of a
+// frame whose final FEC block is still incomplete. Return the latest
+// LiGetMicroseconds() time at which that frame can finish reassembly and still
+// reach its presentation slot, or 0 when unknown. Past that time, a frame with
+// its critical packets is delivered after a much shorter packet silence than
+// usual. Set it before LiStartConnection(); NULL disables it.
+typedef uint64_t (*LiVideoReassemblyDeadlineCallback)(uint32_t rtpTimestamp);
+void LiSetVideoReassemblyDeadlineCallback(LiVideoReassemblyDeadlineCallback callback);
+
+// Called on the receive thread at the first accepted packet of a new frame.
+// Install before starting the connection. The callback must not wait for rendering.
+typedef void (*LiVideoFrameStartCallback)(uint32_t frameNumber, uint32_t rtpTimestamp);
+void LiSetVideoFrameStartCallback(LiVideoFrameStartCallback callback);
 
 // This is a simplistic STUN function that can assist clients in getting the WAN address
 // for machines they find using mDNS over IPv4. This can be used to pre-populate the external
@@ -1014,6 +1228,14 @@ typedef struct _SS_HDR_METADATA {
 // from the host PC's monitor and content (if available). It is only valid to call this
 // function when HDR mode is active on the host. This is a Sunshine protocol extension.
 bool LiGetHdrMetadata(PSS_HDR_METADATA metadata);
+
+// Returns the PyroWave bitstream identity the host advertised in its RTSP DESCRIBE
+// response (see PYROWAVE_BITSTREAM_ID), or an empty string if it sent none. Hosts
+// that encode PyroWave without advertising it use an unknown bitstream revision.
+// Valid after the RTSP handshake. This is a Sunshine protocol extension.
+const char* LiGetHostPyroWaveBitstreamId(void);
+
+
 
 // This function requests an IDR frame from the host. Typically this is done using DR_NEED_IDR, but clients
 // processing frames asynchronously may need to reset their decoder state even after returning DR_OK for

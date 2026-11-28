@@ -1,4 +1,5 @@
 #include "Limelight-internal.h"
+#include "ControllerSpeakerPcm.h"
 
 static SOCKET inputSock = INVALID_SOCKET;
 static unsigned char currentAesIv[16];
@@ -52,6 +53,8 @@ typedef struct _PACKET_HOLDER {
     LINKED_BLOCKING_QUEUE_ENTRY entry;
     uint32_t enetPacketFlags;
     uint8_t channelId;
+    // Optional prefix for an arrival, sharing its queue slot and lifetime.
+    uint64_t speakerOwner;
 
     int relMouseDeltaX;
     int relMouseDeltaY;
@@ -73,9 +76,11 @@ typedef struct _PACKET_HOLDER {
         SS_TOUCH_PACKET touch;
         SS_PEN_PACKET pen;
         SS_CONTROLLER_ARRIVAL_PACKET controllerArrival;
+        uint8_t controllerSpeakerBinding[ML_SPEAKER_BIND_SIZE];
         SS_CONTROLLER_TOUCH_PACKET controllerTouch;
         SS_CONTROLLER_MOTION_PACKET controllerMotion;
         SS_CONTROLLER_BATTERY_PACKET controllerBattery;
+        SS_STEAM_CONTROLLER_ATTRIBUTES_PACKET steamControllerAttributes;
         NV_UNICODE_PACKET unicode;
     } packet;
 } PACKET_HOLDER, *PPACKET_HOLDER;
@@ -644,6 +649,23 @@ static void inputSendThreadProc(void* context) {
             continue;
         }
 
+        // Emit the optional binding immediately before its arrival, on the
+        // same reliable controller channel. A failed prefix terminates sending
+        // just like an ordinary packet failure; never send arrival after it.
+        if (holder->packet.header.magic == LE32(SS_CONTROLLER_ARRIVAL_MAGIC) && holder->speakerOwner) {
+            PACKET_HOLDER binding = {0};
+            binding.channelId = holder->channelId;
+            binding.enetPacketFlags = holder->enetPacketFlags;
+            MlSpeakerPcmBuildBinding(binding.packet.controllerSpeakerBinding,
+                                    ML_SPEAKER_BIND_SIZE,
+                                    holder->packet.controllerArrival.controllerNumber,
+                                    holder->speakerOwner);
+            if (!sendInputPacket(&binding, true)) {
+                freePacketHolder(holder);
+                return;
+            }
+        }
+
         // Encrypt and send the input packet (sendInputPacket checks packetQueue for batching)
         if (!sendInputPacket(holder, false)) {
             freePacketHolder(holder);
@@ -1126,10 +1148,16 @@ static int sendControllerEventInternal(uint8_t controllerNumber, uint16_t active
         // We do not support batching with the legacy controller packet format
         LC_ASSERT(AppVersionQuad[0] > 3);
 
-        // If this new packet has different button flags, end the batch to ensure the
-        // host receives the exact axis values present at the time of the button press.
+        // Preserve button changes and triggers leaving/returning to rest. Otherwise
+        // a press and release queued before the sender runs collapse into a release.
+        // The virtual Steam Controller also synthesizes a full-pull click at 0xF0.
+        // Preserve that edge too; travel within each range can still be coalesced.
         if (holder->packet.multiController.buttonFlags != LE16((short)buttonFlags) ||
-            holder->packet.multiController.buttonFlags2 != (IS_SUNSHINE() ? LE16((short)(buttonFlags >> 16)) : 0)) {
+            holder->packet.multiController.buttonFlags2 != (IS_SUNSHINE() ? LE16((short)(buttonFlags >> 16)) : 0) ||
+            (holder->packet.multiController.leftTrigger == 0) != (leftTrigger == 0) ||
+            (holder->packet.multiController.rightTrigger == 0) != (rightTrigger == 0) ||
+            (holder->packet.multiController.leftTrigger >= 0xF0) != (leftTrigger >= 0xF0) ||
+            (holder->packet.multiController.rightTrigger >= 0xF0) != (rightTrigger >= 0xF0)) {
             // Pretend there wasn't a currently queued controller packet
             holder = NULL;
         }
@@ -1211,43 +1239,28 @@ static int sendControllerEventInternal(uint8_t controllerNumber, uint16_t active
         holder->packet.multiController.leftStickY = LE16(leftStickY);
         holder->packet.multiController.rightStickX = LE16(rightStickX);
         holder->packet.multiController.rightStickY = LE16(rightStickY);
+    }
 
-        if (enqueueHolder) {
-            // Make this new packet holder the current enqueued packet
+    if (enqueueHolder) {
+        // Keep the batching mutex through admission. Publishing an alias before
+        // this succeeds lets another sender acknowledge an update to a holder
+        // that can still be rejected by the queue. The queue consumer releases
+        // its queue mutex before acquiring batchedInputMutex.
+        err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
+        if (err == LBQ_SUCCESS && AppVersionQuad[0] != 3) {
             currentQueuedControllerPacket[controllerNumber] = holder;
         }
     }
-
-    // We can unlock the batched input mutex before enqueuing the new holder because
-    // the input thread only cares if currentQueuedControllerPacket is equal to the
-    // holder it's currently processing. Since it cannot be processing the holder
-    // until we enqueue it, there's no risk here of it processing/freeing the
-    // holder when we're still touching it.
-    //
-    // Unlocking early saves a context switch in the common case where the newly
-    // queued packet wakes up the input thread which then immediately blocks on
-    // the batched input mutex until this thread runs again to release it.
+    else {
+        // The packet holder we updated was already admitted.
+        err = 0;
+    }
     PltUnlockMutex(&batchedInputMutex);
 
-    if (enqueueHolder) {
-        // Enqueue the new packet holder
-        err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
-        if (err != LBQ_SUCCESS) {
-            LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
-            Limelog("Input queue reached maximum size limit\n");
-
-            PltLockMutex(&batchedInputMutex);
-            if (currentQueuedControllerPacket[controllerNumber] == holder) {
-                currentQueuedControllerPacket[controllerNumber] = NULL;
-            }
-            PltUnlockMutex(&batchedInputMutex);
-
-            freePacketHolder(holder);
-        }
-    }
-    else {
-        // The packet holder we updated was already enqueued
-        err = 0;
+    if (enqueueHolder && err != LBQ_SUCCESS) {
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
+        Limelog("Input queue rejected controller packet\n");
+        freePacketHolder(holder);
     }
 
     return err;
@@ -1518,8 +1531,8 @@ int LiSendPenEvent(uint8_t eventType, uint8_t toolType, uint8_t penButtons,
     return err;
 }
 
-int LiSendControllerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepadMask, uint8_t type,
-                                 uint32_t supportedButtonFlags, uint16_t capabilities) {
+static int sendControllerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepadMask, uint8_t type,
+                                 uint32_t supportedButtonFlags, uint16_t capabilities, uint64_t speakerOwner) {
     PPACKET_HOLDER holder;
     int err;
 
@@ -1553,9 +1566,12 @@ int LiSendControllerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepa
         holder->packet.controllerArrival.capabilities = LE16(capabilities);
         holder->packet.controllerArrival.supportedButtonFlags = LE32(supportedButtonFlags);
 
+        // Binding is a prefix of this admitted arrival, not a separate queue
+        // item. Keep exactly the baseline arrival+MC capacity/allocation cost.
+        holder->speakerOwner = speakerOwner;
         err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
         if (err != LBQ_SUCCESS) {
-            LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+            LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
             Limelog("Input queue reached maximum size limit\n");
             freePacketHolder(holder);
             return err;
@@ -1564,6 +1580,25 @@ int LiSendControllerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepa
 
     // Send a MC event just in case the host software doesn't support arrival events.
     return LiSendMultiControllerEvent(controllerNumber, activeGamepadMask, 0, 0, 0, 0, 0, 0, 0);
+}
+
+int LiSendControllerSpeakerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepadMask,
+    uint8_t type, uint32_t supportedButtonFlags, uint16_t capabilities, uint64_t speakerOwner) {
+    if (!atomic_load_explicit(&initialized, memory_order_acquire)) return -2;
+    if (controllerNumber >= MAX_GAMEPADS) return -1;
+    if (!(IS_SUNSHINE() && ControllerSpeakerPcmCallback && speakerOwner &&
+          type == LI_CTYPE_PS && (capabilities & LI_CCAP_PS_SPEAKER_PCM))) {
+        speakerOwner = 0;
+        if (type == LI_CTYPE_PS) capabilities &= ~LI_CCAP_PS_SPEAKER_PCM;
+    }
+    return sendControllerArrivalEvent(controllerNumber, activeGamepadMask, type,
+                                      supportedButtonFlags, capabilities, speakerOwner);
+}
+
+int LiSendControllerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepadMask,
+    uint8_t type, uint32_t supportedButtonFlags, uint16_t capabilities) {
+    return sendControllerArrivalEvent(controllerNumber, activeGamepadMask, type,
+                                      supportedButtonFlags, capabilities, 0);
 }
 
 int LiSendControllerTouchEvent2(uint8_t controllerNumber, uint8_t eventType, uint8_t touchpadIndex, uint32_t pointerId, float x, float y, float pressure) {
@@ -1726,6 +1761,77 @@ int LiSendControllerBatteryEvent(uint8_t controllerNumber, uint8_t batteryState,
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
         LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        Limelog("Input queue reached maximum size limit\n");
+        freePacketHolder(holder);
+    }
+
+    return err;
+}
+
+// Copies at most sizeof(dst) - 1 characters, NUL terminates, and replaces anything outside
+// printable ASCII with '?': the host logs these and hands them to a kernel driver.
+static void copyAttributeString(char* dst, size_t dstSize, const char* src) {
+    size_t i;
+
+    memset(dst, 0, dstSize);
+    if (src == NULL) {
+        return;
+    }
+    for (i = 0; i + 1 < dstSize && src[i] != '\0'; i++) {
+        dst[i] = (src[i] >= 0x20 && src[i] <= 0x7E) ? src[i] : '?';
+    }
+}
+
+int LiSendSteamControllerAttributesEvent(uint8_t controllerNumber, const LI_STEAM_CONTROLLER_ATTRIBUTES* attributes) {
+    PPACKET_HOLDER holder;
+    PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET packet;
+    int err;
+
+    if (!atomic_load_explicit(&initialized, memory_order_acquire)) {
+        return -2;
+    }
+
+    if (attributes == NULL) {
+        return -1;
+    }
+
+    // This is a protocol extension only supported with Sunshine-derived hosts
+    if (!IS_SUNSHINE()) {
+        return LI_ERR_UNSUPPORTED;
+    }
+
+    // Sunshine supports up to 16 controllers
+    controllerNumber %= MAX_GAMEPADS;
+
+    holder = allocatePacketHolder(0);
+    if (holder == NULL) {
+        return -1;
+    }
+
+    // Same channel as the arrival event, reliable: the host sees the arrival first
+    holder->channelId = CTRL_CHANNEL_GAMEPAD_BASE + controllerNumber;
+    holder->enetPacketFlags = ENET_PACKET_FLAG_RELIABLE;
+
+    packet = &holder->packet.steamControllerAttributes;
+    packet->header.size = BE32(sizeof(SS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) - sizeof(uint32_t));
+    packet->header.magic = LE32(SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC);
+    packet->controllerNumber = controllerNumber;
+    packet->transport = attributes->transport;
+    packet->validMask = attributes->validMask;
+    packet->reserved = 0;
+    packet->firmwareBuildTime = LE32(attributes->firmwareBuildTime);
+    packet->bootloaderBuildTime = LE32(attributes->bootloaderBuildTime);
+    packet->boardRevision = LE32(attributes->boardRevision);
+    packet->capabilities = LE32(attributes->capabilities);
+    packet->radioFirmwareBuildTime = LE32(attributes->radioFirmwareBuildTime);
+    packet->dongleFirmwareBuildTime = LE32(attributes->dongleFirmwareBuildTime);
+    copyAttributeString(packet->buildId, sizeof(packet->buildId), attributes->buildId);
+    copyAttributeString(packet->unitSerial, sizeof(packet->unitSerial), attributes->unitSerial);
+    copyAttributeString(packet->boardSerial, sizeof(packet->boardSerial), attributes->boardSerial);
+
+    err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
+    if (err != LBQ_SUCCESS) {
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);  // interrupted while stopping
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }

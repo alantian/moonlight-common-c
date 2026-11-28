@@ -1,5 +1,7 @@
 #include "VideoFormats.h"
 #include "Limelight-internal.h"
+#include "ControllerHaptics.h"
+#include "ControllerSpeakerPcm.h"
 #include <inttypes.h>
 
 #define MAX_OPTION_NAME_LEN 128
@@ -267,10 +269,16 @@ static PSDP_OPTION getAttributesList(char*urlSafeAddr) {
 
     optionHead = NULL;
     err = 0;
+    if (CaptureTimingEnabled) {
+        err |= addAttributeString(&optionHead, "x-ml-video.captureTiming", "1");
+    }
 
     if (IS_SUNSHINE()) {
         // Send client feature flags to Sunshine hosts
         uint32_t moonlightFeatureFlags = ML_FF_FEC_STATUS | ML_FF_SESSION_ID_V1;
+        if (ListenerCallbacks.controllerHaptics) moonlightFeatureFlags |= ML_FF_HAPTICS_PCM;
+        if (ControllerSpeakerPcmCallback)
+            moonlightFeatureFlags |= ML_FF_CONTROLLER_SPEAKER_PCM;
         snprintf(payloadStr, sizeof(payloadStr), "%" PRIu32, moonlightFeatureFlags);
         err |= addAttributeString(&optionHead, "x-ml-general.featureFlags", payloadStr);
 
@@ -439,7 +447,31 @@ static PSDP_OPTION getAttributesList(char*urlSafeAddr) {
         snprintf(payloadStr, sizeof(payloadStr), "%d", slicesPerFrame);
         err |= addAttributeString(&optionHead, "x-nv-video[0].videoEncoderSlicesPerFrame", payloadStr);
 
-        if (NegotiatedVideoFormat & (VIDEO_FORMAT_MASK_AV1 | VIDEO_FORMAT_MASK_MPEG2 | VIDEO_FORMAT_MASK_H263P)) {
+        if (NegotiatedVideoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
+            err |= addAttributeString(&optionHead, "x-nv-vqos[0].bitStreamFormat", "3");
+
+            // Aurora-compatible attributes: their presence tells PyroWave hosts that
+            // we parse record framing. We never ask for their adaptive modes.
+            err |= addAttributeString(&optionHead, "x-ss-video[0].pyrowaveAdaptiveFec", "0");
+            err |= addAttributeString(&optionHead, "x-ss-video[0].pyrowaveAdaptiveBitrate", "0");
+
+            const unsigned int pyrowaveFeatures = PYROWAVE_FEATURE_RECORD_FRAMING |
+                (StreamConfig.pyrowaveCompression ? PYROWAVE_FEATURE_COMPRESSION : 0);
+            snprintf(payloadStr, sizeof(payloadStr), "%u", pyrowaveFeatures);
+            err |= addAttributeString(&optionHead, "x-ss-video[0].pyrowaveFeatures", payloadStr);
+            if (StreamConfig.pyrowaveCompression) {
+                err |= addAttributeString(&optionHead, "x-ss-video[0].pyrowaveCompression", "1");
+            }
+            if (StreamConfig.pyrowaveLinkMbps > 0) {
+                snprintf(payloadStr, sizeof(payloadStr), "%d", StreamConfig.pyrowaveLinkMbps);
+                err |= addAttributeString(&optionHead, "x-ss-video[0].pyrowaveLinkMbps", payloadStr);
+            }
+            if (StreamConfig.pyrowavePaceMbps > 0) {
+                snprintf(payloadStr, sizeof(payloadStr), "%d", StreamConfig.pyrowavePaceMbps);
+                err |= addAttributeString(&optionHead, "x-ss-video[0].pyrowavePaceMbps", payloadStr);
+            }
+        }
+        else if (NegotiatedVideoFormat & (VIDEO_FORMAT_MASK_AV1 | VIDEO_FORMAT_MASK_MPEG2 | VIDEO_FORMAT_MASK_H263P)) {
             // Sunshine codec extensions use GameStream framing and shared wire identifiers.
             snprintf(payloadStr, sizeof(payloadStr), "%d", getVideoBitStreamFormat(NegotiatedVideoFormat));
             if (NegotiatedVideoFormat & (VIDEO_FORMAT_MASK_MPEG2 | VIDEO_FORMAT_MASK_H263P)) {
