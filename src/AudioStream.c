@@ -25,6 +25,14 @@ static uint8_t opusHeaderByte;
 
 #define MAX_PACKET_SIZE 1400
 
+// AC-3/E-AC-3 frames are much larger than Opus packets (up to 2560 bytes for
+// 640 kbps AC-3; Vibeshine reserves 4096 bytes per access unit), plus the RTP
+// and FEC headers and AES padding.
+#define MAX_DOLBY_PACKET_SIZE (4096 + 128)
+
+// Receive buffer size for the negotiated audio codec
+static int maxPacketSize = MAX_PACKET_SIZE;
+
 typedef struct _QUEUE_AUDIO_PACKET_HEADER {
     LINKED_BLOCKING_QUEUE_ENTRY lentry;
     int size;
@@ -32,7 +40,7 @@ typedef struct _QUEUE_AUDIO_PACKET_HEADER {
 
 typedef struct _QUEUED_AUDIO_PACKET {
     QUEUED_AUDIO_PACKET_HEADER header;
-    char data[MAX_PACKET_SIZE];
+    char data[]; // maxPacketSize bytes when allocated by the receive thread
 } QUEUED_AUDIO_PACKET, *PQUEUED_AUDIO_PACKET;
 
 static void AudioPingThreadProc(void* context) {
@@ -178,10 +186,10 @@ static void decodeInputData(PQUEUED_AUDIO_PACKET packet) {
     int dataLength = packet->header.size - sizeof(*rtp);
     if (AudioEncryptionEnabled) {
         // We must have room for the AES padding which may be written to the buffer
-        unsigned char decryptedOpusData[ROUND_TO_PKCS7_PADDED_LEN(MAX_PACKET_SIZE)];
+        unsigned char decryptedOpusData[ROUND_TO_PKCS7_PADDED_LEN(MAX_DOLBY_PACKET_SIZE)];
         unsigned char iv[16] = { 0 };
 
-        LC_ASSERT(dataLength <= MAX_PACKET_SIZE);
+        LC_ASSERT(dataLength <= maxPacketSize);
 
         // The IV is the avkeyid (equivalent to the rikeyid) +
         // the RTP sequence number, in big endian.
@@ -269,7 +277,7 @@ static void AudioReceiveThreadProc(void* context) {
     waitingForAudioMs = 0;
     while (!PltIsThreadInterrupted(&receiveThread)) {
         if (packet == NULL) {
-            packet = (PQUEUED_AUDIO_PACKET)malloc(sizeof(*packet));
+            packet = (PQUEUED_AUDIO_PACKET)malloc(sizeof(*packet) + maxPacketSize);
             if (packet == NULL) {
                 Limelog("Audio Receive: malloc() failed\n");
                 ListenerCallbacks.connectionTerminated(-1);
@@ -277,7 +285,7 @@ static void AudioReceiveThreadProc(void* context) {
             }
         }
 
-        packet->header.size = recvUdpSocket(rtpSocket, &packet->data[0], MAX_PACKET_SIZE,
+        packet->header.size = recvUdpSocket(rtpSocket, &packet->data[0], maxPacketSize,
                                             useSelect, NULL, NULL);
         if (packet->header.size < 0) {
             Limelog("Audio Receive: recvUdpSocket() failed: %d\n", (int)LastSocketError());
@@ -448,6 +456,23 @@ int startAudioStream(void* audioContext, int arFlags) {
     }
 
     chosenConfig.samplesPerFrame = 48 * AudioPacketDuration;
+    maxPacketSize = MAX_PACKET_SIZE;
+
+    if (NegotiatedAudioCodec != AUDIO_CODEC_OPUS) {
+        // Compressed AC-3/E-AC-3 passthrough: describe the stream, not an Opus decoder
+        int channelCount = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(StreamConfig.audioConfiguration);
+
+        LC_ASSERT(channelCount == 2 || channelCount == 6);
+        LC_ASSERT(AudioPacketDuration == AUDIO_DOLBY_PACKET_DURATION_MS);
+        memset(&chosenConfig, 0, sizeof(chosenConfig));
+        chosenConfig.sampleRate = 48000;
+        chosenConfig.channelCount = channelCount;
+        chosenConfig.samplesPerFrame = AUDIO_DOLBY_SAMPLES_PER_FRAME;
+        for (int i = 0; i < channelCount; i++) {
+            chosenConfig.mapping[i] = (unsigned char)i;
+        }
+        maxPacketSize = MAX_DOLBY_PACKET_SIZE;
+    }
 
     err = AudioCallbacks.init(StreamConfig.audioConfiguration, &chosenConfig, audioContext, arFlags);
     if (err != 0) {

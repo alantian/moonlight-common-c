@@ -102,6 +102,10 @@ if (BUILD_ABI_REGRESSION_TESTS)
   target_include_directories(test_pyrowave_negotiation PRIVATE $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
   add_test(NAME pyrowave_negotiation COMMAND test_pyrowave_negotiation)
 
+  add_executable(test_audio_codec_negotiation tests/test_audio_codec_negotiation.c src/VideoFormats.c)
+  target_include_directories(test_audio_codec_negotiation PRIVATE $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
+  add_test(NAME audio_codec_negotiation COMMAND test_audio_codec_negotiation)
+
   add_executable(test_speaker_owner_arrival tests/test_speaker_owner_arrival.c)
   target_compile_definitions(test_speaker_owner_arrival PRIVATE $<TARGET_PROPERTY:moonlight-common-c,COMPILE_DEFINITIONS>)
   target_include_directories(test_speaker_owner_arrival PRIVATE $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)

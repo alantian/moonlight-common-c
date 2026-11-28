@@ -944,6 +944,10 @@ bool LiIsHostPyroWaveCapable(void) {
     return hostPyroWaveCapable;
 }
 
+int LiGetNegotiatedAudioCodec(void) {
+    return NegotiatedAudioCodec;
+}
+
 bool parseSdpAttributeToUInt(const char* payload, const char* name, uint32_t* val) {
     // Find the entry for the specified attribute name
     const char* attribute = strstr(payload, name);
@@ -1254,6 +1258,19 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             goto Exit;
         }
 
+        // Vibeshine may offer AC-3/E-AC-3 (a=x-ss-audio-codec-offer). Accept it only
+        // when the app opted in; otherwise ANNOUNCE stays byte-identical to stock.
+        NegotiatedAudioCodec = AUDIO_CODEC_OPUS;
+        if (IS_SUNSHINE()) {
+            NegotiatedAudioCodec = chooseAudioCodec(StreamConfig.supportedAudioCodecs,
+                                                    CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(StreamConfig.audioConfiguration),
+                                                    response.payload);
+        }
+        if (strstr(response.payload, "a=x-ss-audio-codec-offer:") != NULL) {
+            Limelog("Host offers compressed audio; %s\n",
+                    NegotiatedAudioCodec != AUDIO_CODEC_OPUS ? "accepting it" : "using Opus");
+        }
+
         freeMessage(&response);
     }
 
@@ -1438,6 +1455,24 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
                 response.message.response.statusCode);
             ret = response.message.response.statusCode;
             goto Exit;
+        }
+
+        if (NegotiatedAudioCodec != AUDIO_CODEC_OPUS) {
+            // Vibeshine confirms the selected codec in X-SS-Audio-Codec. It returns
+            // 400 rather than downgrading an accepted codec, but honor an explicit
+            // mismatch anyway (the packet duration is still the Opus one then).
+            char* selectedCodec = getOptionContent(response.options, "X-SS-Audio-Codec");
+            if (selectedCodec != NULL &&
+                    strcmp(selectedCodec, getAudioCodecSdpName(NegotiatedAudioCodec)) != 0) {
+                Limelog("Host selected audio codec '%s' instead of %s; using Opus\n",
+                        selectedCodec, getAudioCodecSdpName(NegotiatedAudioCodec));
+                NegotiatedAudioCodec = AUDIO_CODEC_OPUS;
+            }
+            else {
+                Limelog("Audio codec: %s (%d ms frames)\n",
+                        getAudioCodecSdpName(NegotiatedAudioCodec), AUDIO_DOLBY_PACKET_DURATION_MS);
+                AudioPacketDuration = AUDIO_DOLBY_PACKET_DURATION_MS;
+            }
         }
 
         freeMessage(&response);

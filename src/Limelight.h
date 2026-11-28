@@ -113,6 +113,14 @@ typedef struct _STREAM_CONFIGURATION {
     // The host paces PyroWave frames at this rate instead of its default
     // link headroom. Zero means uncalibrated; only sent for PyroWave.
     int pyrowavePaceMbps;
+
+    // Mask of AUDIO_CODEC_* compressed audio formats (besides Opus) that the
+    // audio renderer accepts. Zero (the LiInitializeStreamConfiguration()
+    // default) means Opus only, which is exactly the stock behaviour. A non-Opus
+    // codec is used only if the host offers it in its RTSP DESCRIBE response
+    // (Vibeshine: a=x-ss-audio-codec-offer:AC3|EAC3), the configured channel
+    // count is 2 or 6, and the host confirms it. See LiGetNegotiatedAudioCodec().
+    int supportedAudioCodecs;
 } STREAM_CONFIGURATION, *PSTREAM_CONFIGURATION;
 
 // Use this function to zero the stream configuration when allocated on the stack or heap
@@ -418,9 +426,35 @@ typedef struct _OPUS_MULTISTREAM_CONFIGURATION {
     unsigned char mapping[AUDIO_CONFIGURATION_MAX_CHANNEL_COUNT];
 } OPUS_MULTISTREAM_CONFIGURATION, *POPUS_MULTISTREAM_CONFIGURATION;
 
+// Audio codecs for STREAM_CONFIGURATION.supportedAudioCodecs (mask) and
+// LiGetNegotiatedAudioCodec() (single value). Opus is always supported.
+//
+// AC-3 / E-AC-3 (Vibeshine extension, negotiated per session):
+// - The host offers one codec in DESCRIBE (a=x-ss-audio-codec-offer:<AC3|EAC3>).
+//   common-c answers in ANNOUNCE with a=x-ss-audio-codec-accept:<same> only if
+//   the app set that bit in supportedAudioCodecs and the stream is 2 or 6 channels.
+// - Each call to decodeAndPlaySample() then carries exactly one complete AC-3 or
+//   E-AC-3 sync frame (access unit) of 1536 samples per channel at 48 kHz
+//   (32 ms), suitable for IEC 61937 passthrough or a Dolby decoder. A NULL
+//   sampleData / zero sampleLength call means one frame was lost; the renderer
+//   should insert 32 ms of silence (or simply skip it for passthrough).
+// - AudioRendererInit() receives an OPUS_MULTISTREAM_CONFIGURATION with
+//   sampleRate = 48000, channelCount = 2 or 6, samplesPerFrame = 1536,
+//   streams = coupledStreams = 0 and an identity mapping. Call
+//   LiGetNegotiatedAudioCodec() from init() to select the renderer path.
+#define AUDIO_CODEC_OPUS 0x00
+#define AUDIO_CODEC_AC3  0x01
+#define AUDIO_CODEC_EAC3 0x02
+#define AUDIO_CODEC_MASK_DOLBY (AUDIO_CODEC_AC3 | AUDIO_CODEC_EAC3)
+
+// Samples per channel in one AC-3 / E-AC-3 frame delivered by decodeAndPlaySample()
+#define AUDIO_DOLBY_SAMPLES_PER_FRAME 1536
+
 // This callback initializes the audio renderer. The audio configuration parameter
 // provides the negotiated audio configuration. This may differ from the one
 // specified in the stream configuration. Returns 0 on success, non-zero on failure.
+// When LiGetNegotiatedAudioCodec() != AUDIO_CODEC_OPUS, opusConfig describes the
+// compressed Dolby stream instead (see AUDIO_CODEC_* above).
 typedef int(*AudioRendererInit)(int audioConfiguration, const POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int arFlags);
 
 // This callback notifies the decoder that the stream is starting. No audio can be submitted before this callback returns.
@@ -433,6 +467,8 @@ typedef void(*AudioRendererStop)(void);
 typedef void(*AudioRendererCleanup)(void);
 
 // This callback provides Opus audio data to be decoded and played. sampleLength is in bytes.
+// If the app opted into AC-3/E-AC-3 and the host selected it, this is instead one
+// compressed AC-3/E-AC-3 frame (see AUDIO_CODEC_* above). NULL/0 signals a lost packet.
 typedef void(*AudioRendererDecodeAndPlaySample)(char* sampleData, int sampleLength);
 
 typedef struct _AUDIO_RENDERER_CALLBACKS {
@@ -1273,6 +1309,13 @@ const char* LiGetHostPyroWaveBitstreamId(void);
 // Valid after the RTSP handshake (e.g. from DecoderRendererSetup()). Added by
 // alantian/moonlight-common-c.
 bool LiIsHostPyroWaveCapable(void);
+
+// Returns the audio codec in use for the current connection: AUDIO_CODEC_OPUS,
+// AUDIO_CODEC_AC3 or AUDIO_CODEC_EAC3. Valid from the AudioRendererInit callback
+// until the next LiStartConnection(); always AUDIO_CODEC_OPUS unless the app set
+// STREAM_CONFIGURATION.supportedAudioCodecs and the host offered and confirmed
+// that codec.
+int LiGetNegotiatedAudioCodec(void);
 
 
 

@@ -119,3 +119,52 @@ int getVideoBitStreamFormat(int videoFormat) {
             return -1;
     }
 }
+
+const char* getAudioCodecSdpName(int audioCodec) {
+    switch (audioCodec) {
+    case AUDIO_CODEC_AC3:
+        return "AC3";
+    case AUDIO_CODEC_EAC3:
+        return "EAC3";
+    default:
+        return "Opus";
+    }
+}
+
+int chooseAudioCodec(int supportedAudioCodecs, int channelCount, const char* sdpPayload) {
+    static const char prefix[] = "a=x-ss-audio-codec-offer:";
+    int offered = AUDIO_CODEC_OPUS;
+    bool seen = false;
+
+    if (sdpPayload == NULL || (supportedAudioCodecs & AUDIO_CODEC_MASK_DOLBY) == 0 ||
+            (channelCount != 2 && channelCount != 6)) {
+        return AUDIO_CODEC_OPUS;
+    }
+
+    for (const char* line = sdpPayload; line != NULL && *line != '\0';) {
+        const char* newline = strchr(line, '\n');
+        if (strncmp(line, prefix, sizeof(prefix) - 1) == 0) {
+            const char* value = line + sizeof(prefix) - 1;
+            size_t len = newline ? (size_t)(newline - value) : strlen(value);
+            if (len > 0 && value[len - 1] == '\r') {
+                len--;
+            }
+
+            if (seen) {
+                // Ambiguous offer; stay on Opus
+                return AUDIO_CODEC_OPUS;
+            }
+            seen = true;
+
+            if (len == 3 && strncmp(value, "AC3", 3) == 0) {
+                offered = AUDIO_CODEC_AC3;
+            }
+            else if (len == 4 && strncmp(value, "EAC3", 4) == 0) {
+                offered = AUDIO_CODEC_EAC3;
+            }
+        }
+        line = newline ? newline + 1 : NULL;
+    }
+
+    return (supportedAudioCodecs & offered) ? offered : AUDIO_CODEC_OPUS;
+}

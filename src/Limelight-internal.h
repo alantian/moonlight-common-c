@@ -28,12 +28,16 @@ extern ConnListenerSteamSettings SteamSettingsCallback;
 extern DECODER_RENDERER_CALLBACKS VideoCallbacks;
 extern AUDIO_RENDERER_CALLBACKS AudioCallbacks;
 extern int NegotiatedVideoFormat;
+extern int NegotiatedAudioCodec;
 extern atomic_bool ConnectionInterrupted;
 extern bool HighQualitySurroundSupported;
 extern bool HighQualitySurroundEnabled;
 extern OPUS_MULTISTREAM_CONFIGURATION NormalQualityOpusConfig;
 extern OPUS_MULTISTREAM_CONFIGURATION HighQualityOpusConfig;
 extern int AudioPacketDuration;
+
+// AC-3 / E-AC-3 frames are 1536 samples at 48 kHz
+#define AUDIO_DOLBY_PACKET_DURATION_MS 32
 extern bool AudioEncryptionEnabled;
 extern bool ReferenceFrameInvalidationSupported;
 

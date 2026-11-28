@@ -39,3 +39,25 @@ int chooseVideoFormat(int supportedVideoFormats, int serverCodecModeSupport, con
  *         PyroWave also maps to 3 (Vibeshine), which upstream uses for MPEG-2.
  */
 int getVideoBitStreamFormat(int videoFormat);
+
+/**
+ * @brief Choose the audio codec to accept from a Vibeshine DESCRIBE offer.
+ *
+ * The host offers at most one compressed codec with a single
+ * "a=x-ss-audio-codec-offer:<AC3|EAC3>" line. It is accepted only when the
+ * client opted into that codec and the stream has 2 or 6 channels (the host
+ * rejects any other channel count with 400 once accepted). Anything else,
+ * including a missing, unknown or repeated offer, keeps Opus.
+ * (Kept in this file so the clients' explicit source lists need no change.)
+ *
+ * @param supportedAudioCodecs STREAM_CONFIGURATION.supportedAudioCodecs mask.
+ * @param channelCount Configured audio channel count.
+ * @param sdpPayload RTSP DESCRIBE payload.
+ * @return AUDIO_CODEC_OPUS, AUDIO_CODEC_AC3 or AUDIO_CODEC_EAC3.
+ */
+int chooseAudioCodec(int supportedAudioCodecs, int channelCount, const char* sdpPayload);
+
+/**
+ * @brief Wire token for an AUDIO_CODEC_* value ("AC3", "EAC3", "Opus").
+ */
+const char* getAudioCodecSdpName(int audioCodec);
