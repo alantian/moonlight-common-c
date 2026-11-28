@@ -235,7 +235,9 @@ typedef struct _DECODE_UNIT {
     // cannot be decoded; a loss after them only blurs part of the picture.
     uint16_t pyrowaveCriticalPackets;
 
-    // Host-monotonic capture start in microseconds, or zero when unavailable.
+    // Host-monotonic capture start in microseconds, or zero when unavailable
+    // (capture timing not negotiated, or the host had no timestamp for this
+    // frame). See LiIsCaptureTimingEnabled() for the MOONLIGHT_CAPTURE_TIMING=0 opt-out.
     uint64_t captureStartHostUs;
 } DECODE_UNIT, *PDECODE_UNIT;
 
@@ -1130,6 +1132,16 @@ uint64_t LiGetMicroseconds(void);
 // Convert the host's capture clock into LiGetMicroseconds() coordinates.
 // Under a valid mapping, client time = host time + offsetUs.
 // True when this connection negotiated the optional host capture timestamps.
+//
+// Capture timing (Vibeshine canary and later) is requested automatically when the
+// host's RTSP DESCRIBE offers "a=x-ss-video.captureTiming:1" on a Sunshine-family
+// host. It adds an 8-byte host capture timestamp to every video frame header,
+// reported as DECODE_UNIT::captureStartHostUs. Hosts that do not offer it are never
+// asked, so stock Sunshine and GFE are unaffected.
+//
+// Opt-out: set the environment variable MOONLIGHT_CAPTURE_TIMING=0 (exactly "0")
+// before LiStartConnection(). The variable is read at each connection's DESCRIBE;
+// any other value, or leaving it unset, keeps the default.
 bool LiIsCaptureTimingEnabled(void);
 
 bool LiGetCaptureClockOffset(int64_t* offsetUs, uint64_t* uncertaintyUs);
