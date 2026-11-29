@@ -117,20 +117,11 @@ static const char* audioName(int codec) {
     }
 }
 
-// The a=x-ss-pyrowave.bitstream token (up to whitespace / end of line), as common-c's
-// parseSdpAttributeToToken() extracts it for LiGetHostPyroWaveBitstreamId().
-static void bitstreamId(const char* sdp, char* out, size_t outLen) {
-    static const char attr[] = "a=x-ss-pyrowave.bitstream:";
-    const char* p = strstr(sdp, attr);
-    size_t n = 0;
-    if (p != NULL) {
-        p += sizeof(attr) - 1;
-        while (p[n] != '\0' && p[n] != '\r' && p[n] != '\n' && p[n] != ' ' && n + 1 < outLen) {
-            n++;
-        }
-        memcpy(out, p, n);
-    }
-    out[n] = '\0';
+// Codec negotiated as RtspConnection.c does: the PW-2 decision first, then chooseVideoFormat().
+static int negotiate(int formats, int scm, const char* sdp) {
+    PYROWAVE_DESCRIBE_DECISION decision;
+    decidePyroWaveForDescribe(formats, scm, sdp, &decision);
+    return chooseVideoFormat(decision.negotiableVideoFormats, scm, sdp);
 }
 
 static void checkDescribe(const char* dir, const char* name) {
@@ -151,17 +142,20 @@ static void checkDescribe(const char* dir, const char* name) {
     }
     const int scm = (int)strtoul(value, NULL, 10);
 
-    const int offered = (scm & SCM_PYROWAVE) && isPyroWaveOfferedBySdp(sdp);
-    check(name, expect, "pyrowave.offered", offered ? "1" : "0");
+    // The production DESCRIBE parser (parseSdpAttributeToToken) via the PW-2 decision.
+    PYROWAVE_DESCRIBE_DECISION decision;
+    decidePyroWaveForDescribe(VIDEO_FORMAT_H264 | VIDEO_FORMAT_PYROWAVE, scm, sdp, &decision);
+    check(name, expect, "pyrowave.offered", decision.hostPyroWaveCapable ? "1" : "0");
+    check(name, expect, "pyrowave.launch_scoped", decision.launchScoped ? "1" : "0");
+    check(name, expect, "pyrowave.bitstream", decision.bitstreamId);
+    check(name, expect, "pyrowave.bitstream_compatible", decision.bitstreamCompatible ? "1" : "0");
+    check(name, expect, "pyrowave.fallback", decision.fallback ? "1" : "0");
 
-    char id[64];
-    bitstreamId(sdp, id, sizeof(id));
-    check(name, expect, "pyrowave.bitstream", id);
-    check(name, expect, "pyrowave.bitstream_compatible", LiIsPyroWaveBitstreamCompatible(id) ? "1" : "0");
-
+    check(name, expect, "video.h264+pyrowave",
+          videoName(negotiate(VIDEO_FORMAT_H264 | VIDEO_FORMAT_PYROWAVE, scm, sdp)));
     check(name, expect, "video.h264+pyrowave+pyrowave_hdr10",
-          videoName(chooseVideoFormat(VIDEO_FORMAT_H264 | VIDEO_FORMAT_PYROWAVE | VIDEO_FORMAT_PYROWAVE_HDR10, scm, sdp)));
-    check(name, expect, "video.mpeg2", videoName(chooseVideoFormat(VIDEO_FORMAT_MPEG2, scm, sdp)));
+          videoName(negotiate(VIDEO_FORMAT_H264 | VIDEO_FORMAT_PYROWAVE | VIDEO_FORMAT_PYROWAVE_HDR10, scm, sdp)));
+    check(name, expect, "video.mpeg2", videoName(negotiate(VIDEO_FORMAT_MPEG2, scm, sdp)));
     check(name, expect, "audio.ac3+eac3.2ch",
           audioName(chooseAudioCodec(AUDIO_CODEC_AC3 | AUDIO_CODEC_EAC3, 2, sdp)));
 

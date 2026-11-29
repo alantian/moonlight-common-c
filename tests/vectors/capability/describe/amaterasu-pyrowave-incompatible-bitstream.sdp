@@ -1,0 +1,10 @@
+v=0
+o=- 0 14 IN IPv4 192.0.2.10
+s=Amaterasu
+a=x-ss-general.featureFlags:3
+a=x-ss-general.encryptionSupported:7
+a=x-ss-general.encryptionRequested:1
+sprop-parameter-sets=AAAAAU
+a=rtpmap:98 AV1/90000
+a=x-ss-pyrowave.bitstream:0f0f0f0f
+a=fmtp:97 surround-params=21101

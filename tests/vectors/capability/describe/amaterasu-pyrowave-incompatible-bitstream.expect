@@ -1,0 +1,14 @@
+# A launch-scoped host (s=Amaterasu, bitstream-only offer) advertising a bitstream
+# revision outside the v1 family. Rule PW-2: common-c must not negotiate PyroWave and
+# falls back to a stock codec (ANNOUNCE carries X-Amaterasu-Codec-Fallback). The HDR
+# client mask has no stock 10-bit codec, so that launch fails with 406 (NONE).
+scm=125830913
+pyrowave.launch_scoped=1
+pyrowave.offered=1
+pyrowave.bitstream=0f0f0f0f
+pyrowave.bitstream_compatible=0
+pyrowave.fallback=1
+video.h264+pyrowave=H264
+video.h264+pyrowave+pyrowave_hdr10=NONE
+video.mpeg2=NONE
+audio.ac3+eac3.2ch=OPUS

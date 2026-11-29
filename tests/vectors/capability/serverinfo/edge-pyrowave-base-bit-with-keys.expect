@@ -1,13 +1,10 @@
 # Synthetic edge: SCM_PYROWAVE (0x00800000) alone plus PyroWave* keys, without the
 # unambiguous bits. Spec rule PW-1 says advertised (the keys disambiguate).
-# Known divergence: Android only looks at SCM_MASK_PYROWAVE_UNAMBIGUOUS.
 paired=1
 gfe=0
 scm=8388609
 pyrowave.advertised=1
-pyrowave.advertised@android=0
 pyrowave.calibration=1
-pyrowave.calibration@android=0
 virtual_display.capable=0
 virtual_display.driver_ready=0
 virtual_display.hdr=0

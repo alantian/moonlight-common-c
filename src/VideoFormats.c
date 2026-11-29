@@ -119,6 +119,77 @@ bool LiIsPyroWaveBitstreamCompatible(const char* bitstreamId) {
     return false;
 }
 
+// SDP attributes are in the form:
+// a=x-nv-bwe.bwuSafeZoneLowLimit:70\r\n
+// Copies a token-valued SDP attribute (up to whitespace) into val
+bool parseSdpAttributeToToken(const char* payload, const char* name, char* val, size_t valSize) {
+    if (payload == NULL || valSize == 0) {
+        return false;
+    }
+    val[0] = '\0';
+
+    const char* attribute = strstr(payload, name);
+    if (!attribute) {
+        return false;
+    }
+
+    const char* valst = strstr(attribute, ":");
+    if (!valst) {
+        return false;
+    }
+    valst++;
+
+    size_t len = 0;
+    while (valst[len] != '\0' && valst[len] != '\r' && valst[len] != '\n' &&
+           valst[len] != ' ' && len + 1 < valSize) {
+        val[len] = valst[len];
+        len++;
+    }
+    val[len] = '\0';
+    return len != 0;
+}
+
+void decidePyroWaveForDescribe(int supportedVideoFormats, int serverCodecModeSupport,
+                               const char* sdpPayload, PPYROWAVE_DESCRIBE_DECISION decision) {
+    memset(decision, 0, sizeof(*decision));
+    decision->negotiableVideoFormats = supportedVideoFormats;
+    if (sdpPayload == NULL) {
+        decision->negotiableVideoFormats &= ~VIDEO_FORMAT_MASK_PYROWAVE;
+        return;
+    }
+
+    parseSdpAttributeToToken(sdpPayload, "x-ss-pyrowave.bitstream",
+                             decision->bitstreamId, sizeof(decision->bitstreamId));
+
+    // SCM_PYROWAVE is SCM_MPEG2 on upstream Sunshine, so the host is only
+    // PyroWave-capable when its DESCRIBE response carries the PyroWave markers.
+    decision->hostPyroWaveCapable = (serverCodecModeSupport & SCM_PYROWAVE) &&
+        isPyroWaveOfferedBySdp(sdpPayload);
+
+    // Amaterasu probes the extension for each launch. Its SDP advertises
+    // a bitstream revision only when this ticket can use PyroWave, and we
+    // take it only when that revision is in our bitstream family (v1).
+    decision->launchScoped = strstr(sdpPayload, "\r\ns=Amaterasu\r\n") != NULL;
+    decision->bitstreamCompatible = LiIsPyroWaveBitstreamCompatible(decision->bitstreamId);
+    decision->offered = decision->hostPyroWaveCapable &&
+        (!decision->launchScoped || decision->bitstreamCompatible);
+    decision->fallback = (supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) != 0 &&
+        decision->launchScoped && !decision->offered;
+
+    if (!decision->offered) {
+        decision->negotiableVideoFormats &= ~VIDEO_FORMAT_MASK_PYROWAVE;
+    }
+    if (decision->fallback) {
+        decision->versionFallback = decision->bitstreamId[0] != '\0' && !decision->bitstreamCompatible;
+        // The launch's HDR mode was chosen using this same client mask.
+        // Only negotiate an HDR-capable substitute for an HDR launch.
+        if (supportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) {
+            decision->negotiableVideoFormats &= VIDEO_FORMAT_AV1_MAIN10 | VIDEO_FORMAT_AV1_HIGH10_444 |
+                                                VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_H265_REXT10_444;
+        }
+    }
+}
+
 int chooseVideoFormat(int supportedVideoFormats, int serverCodecModeSupport, const char* sdpPayload) {
     if (sdpPayload == NULL) {
         return 0;

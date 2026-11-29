@@ -2,6 +2,7 @@
 // Check that codec selection only picks PyroWave when the DESCRIBE markers exist.
 #include "../src/VideoFormats.h"
 #include <stdio.h>
+#include <string.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%d: %s\n", __LINE__, #x); return 1; } } while (0)
 
@@ -90,5 +91,32 @@ int main(void) {
     }
 
     puts("pyrowave negotiation ok");
+    // The production SDP token parser used for the bitstream id.
+    {
+        char id[9];
+        CHECK(parseSdpAttributeToToken(vibeshineSdp, "x-ss-pyrowave.bitstream", id, sizeof(id)));
+        CHECK(strcmp(id, "186f0393") == 0);
+        CHECK(!parseSdpAttributeToToken(stockMpeg2Sdp, "x-ss-pyrowave.bitstream", id, sizeof(id)));
+        CHECK(id[0] == '\0');
+        CHECK(parseSdpAttributeToToken("a=x-ss-pyrowave.bitstream:186f0393abcd\r\n", "x-ss-pyrowave.bitstream", id, 5));
+        CHECK(strcmp(id, "186f") == 0);
+    }
+
+    // Launch-scoped (Amaterasu) offers need a v1 id; otherwise fall back to a stock codec.
+    {
+        PYROWAVE_DESCRIBE_DECISION d;
+        decidePyroWaveForDescribe(pyrowaveClient, pyrowaveScm, bitstreamOnlySdp, &d);
+        CHECK(d.launchScoped && d.offered && !d.fallback);
+        CHECK(chooseVideoFormat(d.negotiableVideoFormats, pyrowaveScm, bitstreamOnlySdp) == VIDEO_FORMAT_PYROWAVE_HDR10);
+        decidePyroWaveForDescribe(VIDEO_FORMAT_H264 | VIDEO_FORMAT_PYROWAVE, pyrowaveScm,
+                                  "v=0\r\ns=Amaterasu\r\na=x-ss-pyrowave.bitstream:deadbeef\r\n", &d);
+        CHECK(d.launchScoped && !d.offered && d.fallback && d.versionFallback);
+        CHECK(d.negotiableVideoFormats == VIDEO_FORMAT_H264);
+        decidePyroWaveForDescribe(VIDEO_FORMAT_H264 | VIDEO_FORMAT_PYROWAVE, pyrowaveScm, "v=0\r\ns=Amaterasu\r\n", &d);
+        CHECK(d.fallback && !d.versionFallback);
+        decidePyroWaveForDescribe(VIDEO_FORMAT_H264, pyrowaveScm, "v=0\r\ns=Amaterasu\r\n", &d);
+        CHECK(!d.fallback);
+    }
+
     return 0;
 }
