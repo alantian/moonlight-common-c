@@ -1,0 +1,8 @@
+# Vibeshine stable, PyroWave disabled, host audio format set to E-AC-3.
+scm=2032385
+pyrowave.offered=0
+pyrowave.bitstream=
+pyrowave.bitstream_compatible=0
+video.h264+pyrowave+pyrowave_hdr10=H264
+video.mpeg2=NONE
+audio.ac3+eac3.2ch=EAC3

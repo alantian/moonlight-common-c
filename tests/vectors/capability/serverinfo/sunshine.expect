@@ -1,0 +1,12 @@
+# Stock Sunshine (paired HTTPS, H.264/HEVC Main10/AV1 Main10). No fork key.
+paired=1
+gfe=0
+scm=197377
+pyrowave.advertised=0
+pyrowave.calibration=0
+virtual_display.capable=0
+virtual_display.driver_ready=0
+virtual_display.hdr=0
+sleep=0
+hardware_metrics=0
+frame_limiter=

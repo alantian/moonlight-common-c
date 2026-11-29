@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+<hostname>vector-vibeshine-unpaired</hostname>
+<appversion>7.1.431.-1</appversion>
+<GfeVersion>3.23.0.74</GfeVersion>
+<uniqueid>00000000-0000-4000-8000-000000000006</uniqueid>
+<HttpsPort>47984</HttpsPort>
+<HardwareMetricsVersion>0</HardwareMetricsVersion>
+<ExternalPort>47989</ExternalPort>
+<FrameLimiterSupported>1</FrameLimiterSupported>
+<FrameLimiterEnabled>0</FrameLimiterEnabled>
+<VirtualDisplayFrameLimiterEnabled>0</VirtualDisplayFrameLimiterEnabled>
+<FrameLimiterFpsLimitMilliHz>0</FrameLimiterFpsLimitMilliHz>
+<VirtualDisplayCapable>false</VirtualDisplayCapable>
+<VirtualDisplayDriverReady>false</VirtualDisplayDriverReady>
+<VirtualDisplayHDRCapable>false</VirtualDisplayHDRCapable>
+<mac>00:00:00:00:00:00</mac>
+<LocalIP>192.0.2.60</LocalIP>
+<MaxLumaPixelsHEVC>1869449984</MaxLumaPixelsHEVC>
+<ServerCodecModeSupport>127861505</ServerCodecModeSupport>
+<PairStatus>0</PairStatus>
+<currentgame>0</currentgame>
+<currentgameuuid></currentgameuuid>
+<state>SUNSHINE_SERVER_FREE</state>
+</root>

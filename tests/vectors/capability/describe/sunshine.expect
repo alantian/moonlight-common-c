@@ -1,0 +1,9 @@
+# Stock Sunshine DESCRIBE (pairs with serverinfo/sunshine). No PyroWave markers,
+# no compressed-audio offer.
+scm=197377
+pyrowave.offered=0
+pyrowave.bitstream=
+pyrowave.bitstream_compatible=0
+video.h264+pyrowave+pyrowave_hdr10=H264
+video.mpeg2=NONE
+audio.ac3+eac3.2ch=OPUS

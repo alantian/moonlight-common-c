@@ -1,0 +1,13 @@
+a=x-ss-general.featureFlags:3
+a=x-ss-general.encryptionSupported:7
+a=x-ss-general.encryptionRequested:1
+a=x-nv-video[0].refPicInvalidation:1
+sprop-parameter-sets=AAAAAU
+a=rtpmap:98 AV1/90000
+a=rtpmap:99 PYROWAVE/90000
+a=x-ss-pyrowave.bitstream:0f0f0f0f
+a=fmtp:97 surround-params=21101
+a=fmtp:97 surround-params=641010234
+a=fmtp:97 surround-params=660010234
+a=fmtp:97 surround-params=85301023456
+a=fmtp:97 surround-params=88501023456

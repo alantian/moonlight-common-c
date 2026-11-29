@@ -1,0 +1,17 @@
+# Shared host-capability test vectors (see README.md). One entry per line, no extension.
+# serverinfo/<name>: <name>.xml + <name>.expect   describe/<name>: <name>.sdp + <name>.expect
+serverinfo/gfe
+serverinfo/sunshine
+serverinfo/sunshine-mpeg2-h263p
+serverinfo/vibeshine-stable
+serverinfo/vibeshine-pyrowave-probe
+serverinfo/vibeshine-pyrowave-unpaired-http
+serverinfo/edge-pyrowave-base-bit-with-keys
+serverinfo/edge-pyrowave-444-bit-only
+serverinfo/edge-flag-spellings
+describe/sunshine
+describe/sunshine-mpeg2-h263p
+describe/vibeshine-stable
+describe/vibeshine-pyrowave
+describe/vibeshine-pyrowave-unknown-bitstream
+apps/host-controls
