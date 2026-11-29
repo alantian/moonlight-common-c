@@ -315,8 +315,14 @@ typedef struct _DECODE_UNIT {
 
 // PyroWave bitstream identity (first 8 hex digits of the pyrowave commit the
 // codec was vendored from). The bitstream has no version field of its own, so
-// Sunshine hosts advertise theirs in the RTSP DESCRIBE response.
+// Sunshine hosts advertise theirs in the RTSP DESCRIBE response. This is the
+// reference revision for logs; hosts are accepted by bitstream family instead
+// (see LiIsPyroWaveBitstreamCompatible()).
 #define PYROWAVE_BITSTREAM_ID "186f0393"
+
+// PyroWave bitstream family this library negotiates. Upstream froze the v1
+// bitstream on 2026-10-03; 186f0393 (2026-09-23) already emits it on the wire.
+#define PYROWAVE_BITSTREAM_FAMILY "v1"
 
 // x-ss-video[0].pyrowaveFeatures bits sent in the RTSP ANNOUNCE.
 // Partial-frame decoding needs no bit: a record-framed client always decodes
@@ -1324,6 +1330,16 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata);
 // that encode PyroWave without advertising it use an unknown bitstream revision.
 // Valid after the RTSP handshake. This is a Sunshine protocol extension.
 const char* LiGetHostPyroWaveBitstreamId(void);
+
+// Returns true if bitstreamId (as advertised in "a=x-ss-pyrowave.bitstream:<id>",
+// e.g. LiGetHostPyroWaveBitstreamId()) names a pyrowave revision in the
+// PYROWAVE_BITSTREAM_FAMILY family: 186f0393 or a later upstream commit known
+// to emit the frozen v1 bitstream. The id is the first 8 hex digits of the
+// commit (case-insensitive; a longer hex id is matched by that prefix). Empty,
+// NULL and unknown ids return false. Clients use this instead of comparing
+// against PYROWAVE_BITSTREAM_ID so client and host pins can move within v1.
+// Added by alantian/moonlight-common-c.
+bool LiIsPyroWaveBitstreamCompatible(const char* bitstreamId);
 
 // Returns true if the host offered PyroWave in its RTSP DESCRIBE response: it set
 // SCM_PYROWAVE and its SDP carried "PYROWAVE/90000" and/or "x-ss-pyrowave.bitstream".

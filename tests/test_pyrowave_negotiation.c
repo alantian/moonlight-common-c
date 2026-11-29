@@ -43,6 +43,22 @@ int main(void) {
     // Stock clients are unaffected.
     CHECK(chooseVideoFormat(VIDEO_FORMAT_H264, pyrowaveScm, vibeshineSdp) == VIDEO_FORMAT_H264);
 
+    // Host bitstream ids: the v1 family (186f0393 + later upstream commits) only.
+    CHECK(LiIsPyroWaveBitstreamCompatible(PYROWAVE_BITSTREAM_ID));
+    CHECK(LiIsPyroWaveBitstreamCompatible("186f0393"));
+    CHECK(LiIsPyroWaveBitstreamCompatible("a62f3749")); // spec freeze
+    CHECK(LiIsPyroWaveBitstreamCompatible("a32b05e0")); // client codec pin
+    CHECK(LiIsPyroWaveBitstreamCompatible("A32B05E0"));
+    CHECK(LiIsPyroWaveBitstreamCompatible("186f0393b77f7755953b5ecde994bb1cec2e4155"));
+    CHECK(!LiIsPyroWaveBitstreamCompatible(NULL));
+    CHECK(!LiIsPyroWaveBitstreamCompatible(""));
+    CHECK(!LiIsPyroWaveBitstreamCompatible("186f039"));    // too short
+    CHECK(!LiIsPyroWaveBitstreamCompatible("186f0393 "));  // not a hex token
+    CHECK(!LiIsPyroWaveBitstreamCompatible("186f0393zz"));
+    CHECK(!LiIsPyroWaveBitstreamCompatible("00000000"));   // unknown revision
+    CHECK(!LiIsPyroWaveBitstreamCompatible("deadbeef"));
+    CHECK(!LiIsPyroWaveBitstreamCompatible("0x186f0393"));
+
     puts("pyrowave negotiation ok");
     return 0;
 }

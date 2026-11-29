@@ -12,6 +12,113 @@ bool isPyroWaveOfferedBySdp(const char* sdpPayload) {
          strstr(sdpPayload, "a=x-ss-pyrowave.bitstream:") != NULL);
 }
 
+// PyroWave revisions that emit the frozen v1 bitstream: 186f0393 and every
+// later commit on upstream Themaister/pyrowave master
+// (git rev-list --ancestry-path 186f0393..a32b05e0), oldest first. The v1 spec
+// (bitstream/bitstream.md) froze on 2026-10-03; later commits change encoders,
+// APIs and decoder fixes only, and a32b05e decodes 186f0393 streams bit-exactly.
+// Append newer upstream ids here once the moonlight-pyrowave v1 corpus passes
+// against them; never add ids from a bitstream change (that would be v2).
+static const char* const pyroWaveV1BitstreamIds[] = {
+    "186f0393", // 2026-09-23 Fix trivial warning.
+    "7d2b4562", // 2026-09-25 Expose support for realtime encode queues.
+    "89f7e47d", // 2026-09-25 Fix .def file
+    "a62f3749", // 2026-10-03 Move towards freezing the bitstream spec.
+    "5586e86e", // 2026-10-03 Fix pkgconfig install dir.
+    "c786c869", // 2026-10-03 Freeze the stability of public API/ABI.
+    "f2376199", // 2026-10-03 Include vulkan.h by default if not already included.
+    "c0f1be24", // 2026-10-04 Register the thread index.
+    "9ae4ea5b", // 2026-10-05 Overhaul the CPU encode/decode APIs a bit.
+    "06883805", // 2026-10-05 Improve potential throughput of CPU buffer encoder.
+    "7c60ef14", // 2026-10-05 Implemented pyrowave_device_report_performance_stats() for M
+    "e24a1aac", // 2026-10-05 Merge pull request #22 from slouken/metal
+    "7c52eeea", // 2026-10-05 Set CFBundleVersion in the Xcode framework
+    "c0b997f8", // 2026-10-05 Merge pull request #23 from slouken/metal
+    "1a9bd79f", // 2026-10-05 Add async encode API.
+    "efb62300", // 2026-10-05 Fix a minor OOB in analyze RDO shader.
+    "22c42a71", // 2026-10-05 Add async CPU buffer decode API.
+    "9855e9e3", // 2026-10-06 Update Granite.
+    "8c291419", // 2026-10-06 Add YCbCr range to the scaled encode API.
+    "7b609ecf", // 2026-10-06 Revert Granite pin to upstream master.
+    "9dd29574", // 2026-10-06 Fixup 10-bit rescaling.
+    "721a07a9", // 2026-10-06 Fix plane size check.
+    "a4084b94", // 2026-10-07 Remove the awkward *2() entry point.
+    "16bd8c48", // 2026-10-07 Merge branch 'scaled-encode-ycbcr-range' of https://github.c
+    "215d3f3c", // 2026-10-07 Call out MKV-style global headers.
+    "671e4a7e", // 2026-10-07 Update Granite checkout.
+    "14ac4ace", // 2026-10-07 Move magic into the PWV1Header.
+    "36e3305a", // 2026-10-07 Remove some obsolete capture code.
+    "03391df4", // 2026-10-07 Clarify global header format.
+    "506dafda", // 2026-10-07 Merge pull request #26 from Themaister/freeze
+    "03ab1fdc", // 2026-10-07 Update bitstream link
+    "01ec4652", // 2026-10-07 Fix typo
+    "7338dcd1", // 2026-10-07 Fix MSVC build.
+    "e340a027", // 2026-10-07 Update the dll name.
+    "25573faa", // 2026-10-07 Fix encode desktop example.
+    "449864e4", // 2026-10-07 Fix error tolerance in ycbcr test.
+    "3615e88d", // 2026-10-07 Updated Metal port to version 1.0.0
+    "502a3b52", // 2026-10-08 Fix some LOGE messages
+    "a0d2e71e", // 2026-10-13 Fix some bugs with Fragment iDWT and edge handling.
+    "572bfad4", // 2026-10-17 Lower requirement to core VK 1.1 with some exts.
+    "21f099d2", // 2026-10-17 Enable 1.3 in interop tests.
+    "146d5a35", // 2026-10-22 Added Vulkan P010 support
+    "79a3232a", // 2026-10-22 Added Metal P010 support
+    "e79b2736", // 2026-10-26 Fix truncated prefix scan in rate control finalize
+    "e87453a9", // 2026-10-26 Fix rate-control bugs that cause colour loss at low bitrates
+    "819ba83c", // 2026-10-26 Update slangmosh.
+    "d7a03df7", // 2026-10-26 Don't mess around with GRANITE_FFMPEG unless we're top level
+    "7fe0e266", // 2026-10-27 Port shader quality fixes to Metal
+    "a32b05e0", // 2026-11-11 Fix dequant plane offsets for subgroup sizes below 16 (#35)
+};
+
+#define PYROWAVE_BITSTREAM_ID_LEN 8
+
+static char lowerHexDigit(char c) {
+    if (c >= '0' && c <= '9') {
+        return c;
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return (char)(c - 'A' + 'a');
+    }
+    return 0;
+}
+
+bool LiIsPyroWaveBitstreamCompatible(const char* bitstreamId) {
+    char prefix[PYROWAVE_BITSTREAM_ID_LEN + 1];
+    size_t len;
+    size_t i;
+
+    if (bitstreamId == NULL) {
+        return false;
+    }
+
+    // An abbreviated (8 digits, as Vibeshine sends) or full commit id; all hex.
+    len = strlen(bitstreamId);
+    if (len < PYROWAVE_BITSTREAM_ID_LEN || len > 40) {
+        return false;
+    }
+    for (i = 0; i < len; i++) {
+        char c = lowerHexDigit(bitstreamId[i]);
+        if (c == 0) {
+            return false;
+        }
+        if (i < PYROWAVE_BITSTREAM_ID_LEN) {
+            prefix[i] = c;
+        }
+    }
+    prefix[PYROWAVE_BITSTREAM_ID_LEN] = '\0';
+
+    for (i = 0; i < sizeof(pyroWaveV1BitstreamIds) / sizeof(pyroWaveV1BitstreamIds[0]); i++) {
+        if (strcmp(prefix, pyroWaveV1BitstreamIds[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int chooseVideoFormat(int supportedVideoFormats, int serverCodecModeSupport, const char* sdpPayload) {
     if (sdpPayload == NULL) {
         return 0;
