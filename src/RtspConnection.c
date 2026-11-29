@@ -911,31 +911,6 @@ static bool parseUrlAddrFromRtspUrlString(const char* rtspUrlString, char* desti
     return true;
 }
 
-// SDP attributes are in the form:
-// a=x-nv-bwe.bwuSafeZoneLowLimit:70\r\n
-// Copies a token-valued SDP attribute (up to whitespace) into val
-static bool parseSdpAttributeToToken(const char* payload, const char* name, char* val, size_t valSize) {
-    const char* attribute = strstr(payload, name);
-    if (!attribute || valSize == 0) {
-        return false;
-    }
-
-    const char* valst = strstr(attribute, ":");
-    if (!valst) {
-        return false;
-    }
-    valst++;
-
-    size_t len = 0;
-    while (valst[len] != '\0' && valst[len] != '\r' && valst[len] != '\n' &&
-           valst[len] != ' ' && len + 1 < valSize) {
-        val[len] = valst[len];
-        len++;
-    }
-    val[len] = '\0';
-    return len != 0;
-}
-
 const char* LiGetHostPyroWaveBitstreamId(void) {
     return hostPyroWaveBitstreamId;
 }
@@ -1177,42 +1152,24 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             goto Exit;
         }
 
-        hostPyroWaveBitstreamId[0] = '\0';
-        parseSdpAttributeToToken(response.payload, "x-ss-pyrowave.bitstream",
-                                 hostPyroWaveBitstreamId, sizeof(hostPyroWaveBitstreamId));
+        PYROWAVE_DESCRIBE_DECISION pyrowave;
+        decidePyroWaveForDescribe(StreamConfig.supportedVideoFormats,
+                                  serverInfo->serverCodecModeSupport, response.payload, &pyrowave);
+        PltSafeStrcpy(hostPyroWaveBitstreamId, sizeof(hostPyroWaveBitstreamId), pyrowave.bitstreamId);
+        hostPyroWaveCapable = pyrowave.hostPyroWaveCapable;
 
-        // SCM_PYROWAVE is SCM_MPEG2 on upstream Sunshine, so the host is only
-        // PyroWave-capable when its DESCRIBE response carries the PyroWave markers.
-        hostPyroWaveCapable = (serverInfo->serverCodecModeSupport & SCM_PYROWAVE) &&
-            isPyroWaveOfferedBySdp(response.payload);
-
-        // Amaterasu probes the extension for each launch. Its SDP advertises
-        // a bitstream revision only when this ticket can use PyroWave, and we
-        // take it only when that revision is in our bitstream family (v1).
-        const bool launchScopedOffer = strstr(response.payload, "\r\ns=Amaterasu\r\n") != NULL;
         const bool wantsPyroWave = (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) != 0;
-        const bool hostBitstreamCompatible = LiIsPyroWaveBitstreamCompatible(hostPyroWaveBitstreamId);
-        const bool offeredPyroWave = hostPyroWaveCapable &&
-            (!launchScopedOffer || hostBitstreamCompatible);
-        const bool pyrowaveFallback = wantsPyroWave && launchScopedOffer && !offeredPyroWave;
-        int negotiableVideoFormats = StreamConfig.supportedVideoFormats;
-        if (!offeredPyroWave) {
-            negotiableVideoFormats &= ~VIDEO_FORMAT_MASK_PYROWAVE;
-        }
-        if (pyrowaveFallback) {
-            pyrowaveVersionFallback = hostPyroWaveBitstreamId[0] != '\0' && !hostBitstreamCompatible;
+        const bool hostBitstreamCompatible = pyrowave.bitstreamCompatible;
+        const int negotiableVideoFormats = pyrowave.negotiableVideoFormats;
+        if (pyrowave.fallback) {
+            pyrowaveVersionFallback = pyrowave.versionFallback;
             Limelog("PyroWave unavailable for this launch; negotiating a standard video codec\n");
-            // The launch's HDR mode was chosen using this same client mask.
-            // Only negotiate an HDR-capable substitute for an HDR launch.
-            if (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) {
-                negotiableVideoFormats &= VIDEO_FORMAT_AV1_MAIN10 | VIDEO_FORMAT_AV1_HIGH10_444 |
-                                          VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_H265_REXT10_444;
-                if (chooseVideoFormat(negotiableVideoFormats, serverInfo->serverCodecModeSupport, response.payload) == 0) {
-                    Limelog("No compatible 10-bit codec in the launch offer\n");
-                    freeMessage(&response);
-                    ret = 406;
-                    goto Exit;
-                }
+            if ((StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) &&
+                    chooseVideoFormat(negotiableVideoFormats, serverInfo->serverCodecModeSupport, response.payload) == 0) {
+                Limelog("No compatible 10-bit codec in the launch offer\n");
+                freeMessage(&response);
+                ret = 406;
+                goto Exit;
             }
         }
 

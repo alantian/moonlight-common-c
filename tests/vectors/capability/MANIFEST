@@ -14,4 +14,5 @@ describe/sunshine-mpeg2-h263p
 describe/vibeshine-stable
 describe/vibeshine-pyrowave
 describe/vibeshine-pyrowave-unknown-bitstream
+describe/amaterasu-pyrowave-incompatible-bitstream
 apps/host-controls

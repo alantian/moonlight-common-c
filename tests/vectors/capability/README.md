@@ -57,7 +57,9 @@ agree.
 |---|---|
 | `scm` | the paired serverinfo's `ServerCodecModeSupport` used with this DESCRIBE |
 | `pyrowave.offered` | `SCM_PYROWAVE` and a PyroWave DESCRIBE marker (PW-2) |
+| `pyrowave.launch_scoped` | the DESCRIBE has `s=Amaterasu` (the offer is scoped to this launch) |
 | `pyrowave.bitstream` | the `a=x-ss-pyrowave.bitstream:` id, empty when absent |
 | `pyrowave.bitstream_compatible` | `LiIsPyroWaveBitstreamCompatible()` of that id |
-| `video.<formats>` | codec chosen for a client offering those formats (`H264`, `MPEG2`, `PYROWAVE_HDR10`, ..., `NONE`) |
+| `pyrowave.fallback` | a PyroWave client falls back to a stock codec (launch-scoped host, id not v1) |
+| `video.<formats>` | codec negotiated (PW-2 decision, then `chooseVideoFormat`) for a client offering those formats (`H264`, `MPEG2`, `PYROWAVE_HDR10`, ..., `NONE`) |
 | `audio.ac3+eac3.2ch` | audio codec accepted by a 2-channel client that opted into AC-3 and E-AC-3 |

@@ -7,6 +7,7 @@
 #include "Limelight.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 
 /**
  * @brief Check an RTSP DESCRIBE payload for the PyroWave offer markers.
@@ -30,6 +31,53 @@ bool isPyroWaveOfferedBySdp(const char* sdpPayload);
  * @return One VIDEO_FORMAT value, or zero when no supported codec is available.
  */
 int chooseVideoFormat(int supportedVideoFormats, int serverCodecModeSupport, const char* sdpPayload);
+
+/**
+ * @brief Copy a token-valued SDP attribute ("a=<name>:<token>") into val.
+ *
+ * The token ends at whitespace or the end of the line and is truncated to
+ * valSize - 1 bytes.
+ *
+ * @return true when the attribute is present with a non-empty token.
+ */
+bool parseSdpAttributeToToken(const char* payload, const char* name, char* val, size_t valSize);
+
+/**
+ * @brief PyroWave decision for one RTSP DESCRIBE response (rule PW-2).
+ */
+typedef struct _PYROWAVE_DESCRIBE_DECISION {
+    /** a=x-ss-pyrowave.bitstream token, empty when absent. */
+    char bitstreamId[32];
+    /** SCM_PYROWAVE and a PyroWave DESCRIBE marker. */
+    bool hostPyroWaveCapable;
+    /** bitstreamId is in the v1 family (LiIsPyroWaveBitstreamCompatible()). */
+    bool bitstreamCompatible;
+    /** The host scopes its offer to this launch (s=Amaterasu). */
+    bool launchScoped;
+    /** PyroWave may be negotiated for this launch. */
+    bool offered;
+    /** The client wanted PyroWave but a launch-scoped host did not offer it. */
+    bool fallback;
+    /** fallback because the host advertised an incompatible bitstream id. */
+    bool versionFallback;
+    /** Client formats left to negotiate with chooseVideoFormat(). */
+    int negotiableVideoFormats;
+} PYROWAVE_DESCRIBE_DECISION, *PPYROWAVE_DESCRIBE_DECISION;
+
+/**
+ * @brief Decide whether PyroWave is negotiable for this DESCRIBE response.
+ *
+ * Launch-scoped hosts (s=Amaterasu) offer PyroWave only with a v1 bitstream id;
+ * otherwise the client falls back to a standard codec (10-bit codecs only for
+ * an HDR launch). Other hosts negotiate PyroWave whenever it is offered.
+ *
+ * @param supportedVideoFormats STREAM_CONFIGURATION.supportedVideoFormats.
+ * @param serverCodecModeSupport Host SCM mask.
+ * @param sdpPayload RTSP DESCRIBE payload.
+ * @param decision Filled in.
+ */
+void decidePyroWaveForDescribe(int supportedVideoFormats, int serverCodecModeSupport,
+                               const char* sdpPayload, PPYROWAVE_DESCRIBE_DECISION decision);
 
 /**
  * @brief Map a negotiated codec to its GameStream bitStreamFormat value.
