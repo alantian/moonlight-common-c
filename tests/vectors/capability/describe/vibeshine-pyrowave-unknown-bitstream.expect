@@ -1,0 +1,10 @@
+# A Vibeshine-style host advertising a bitstream revision outside the v1 family.
+# Non-launch-scoped hosts (s= is not Amaterasu) still negotiate PyroWave in common-c;
+# the id is reported as incompatible so a client can warn (rule PW-2).
+scm=127861505
+pyrowave.offered=1
+pyrowave.bitstream=0f0f0f0f
+pyrowave.bitstream_compatible=0
+video.h264+pyrowave+pyrowave_hdr10=PYROWAVE_HDR10
+video.mpeg2=NONE
+audio.ac3+eac3.2ch=OPUS

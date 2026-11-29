@@ -1,0 +1,14 @@
+# Stock Sunshine with mpeg2_mode/h263p_mode enabled: SCM_MPEG2 (0x00800000) and
+# SCM_H263P (0x02000000) are the same bits as SCM_PYROWAVE / SCM_PYROWAVE_HDR10.
+# This must never look like PyroWave (capability-spec.md, rule PW-1).
+paired=1
+gfe=0
+scm=41943297
+pyrowave.advertised=0
+pyrowave.calibration=0
+virtual_display.capable=0
+virtual_display.driver_ready=0
+virtual_display.hdr=0
+sleep=0
+hardware_metrics=0
+frame_limiter=

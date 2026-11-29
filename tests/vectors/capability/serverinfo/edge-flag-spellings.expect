@@ -1,0 +1,18 @@
+# Synthetic edge: boolean spellings and future versions.
+# - Boolean flags (VirtualDisplay*, FrameLimiter*) accept true/false (any case) and 1/0,
+#   surrounding whitespace ignored.
+# - Version keys need exactly 1 (HardwareMetricsVersion=2 is not v1).
+# - Sleep* fields are integers on the wire (rule SL-1), so "true" does not count.
+#   Known divergence: Android parses them as booleans and accepts "true".
+paired=1
+gfe=0
+scm=1
+pyrowave.advertised=0
+pyrowave.calibration=0
+virtual_display.capable=1
+virtual_display.driver_ready=1
+virtual_display.hdr=0
+sleep=0
+sleep@android=1
+hardware_metrics=0
+frame_limiter=On (143.856 FPS)

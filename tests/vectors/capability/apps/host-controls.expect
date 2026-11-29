@@ -1,0 +1,17 @@
+# App-list UUID -> Vibeshine remote-session host control (rule RS-1).
+# <uuid>=<control>: 0 none (a normal app), 1 Resume, 2 Disconnect Monitor,
+# 3 Disconnect Input, 4 Terminate, 5 Remote Monitor, 6 Remote Input, 7 Running Game.
+# 2, 3 and 4 are host actions (HTTP 410 + message instead of a stream).
+9a1c5a25-58fe-40e0-b9aa-7d3f00000001=1
+9a1c5a25-58fe-40e0-b9aa-7d3f00000002=2
+9a1c5a25-58fe-40e0-b9aa-7d3f00000003=3
+9a1c5a25-58fe-40e0-b9aa-7d3f00000004=4
+9a1c5a25-58fe-40e0-b9aa-7d3f00000005=5
+9a1c5a25-58fe-40e0-b9aa-7d3f00000006=6
+9a1c5a25-58fe-40e0-b9aa-7d3f00000007=7
+9A1C5A25-58FE-40E0-B9AA-7D3F00000005=5
+9a1c5a25-58fe-40e0-b9aa-7d3f00000000=0
+9a1c5a25-58fe-40e0-b9aa-7d3f00000008=0
+9a1c5a25-58fe-40e0-b9aa-7d3f000000010=0
+9a1c5a25-58fe-40e0-b9aa-7d3f0000001=0
+00000000-0000-4000-8000-000000000005=0

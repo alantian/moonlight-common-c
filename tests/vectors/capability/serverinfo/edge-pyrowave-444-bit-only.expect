@@ -1,0 +1,15 @@
+# Synthetic edge: SCM_PYROWAVE_444 (0x01000000) without SCM_PYROWAVE. Spec rule PW-1
+# requires SCM_PYROWAVE (the bit common-c checks after DESCRIBE), so not advertised.
+# Known divergence: Android accepts any SCM_MASK_PYROWAVE_UNAMBIGUOUS bit.
+paired=1
+gfe=0
+scm=16777217
+pyrowave.advertised=0
+pyrowave.advertised@android=1
+pyrowave.calibration=0
+virtual_display.capable=0
+virtual_display.driver_ready=0
+virtual_display.hdr=0
+sleep=0
+hardware_metrics=0
+frame_limiter=

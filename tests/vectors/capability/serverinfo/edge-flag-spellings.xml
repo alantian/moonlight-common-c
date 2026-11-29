@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+<hostname>vector-edge-flags</hostname>
+<appversion>7.1.431.-1</appversion>
+<GfeVersion>3.23.0.74</GfeVersion>
+<uniqueid>00000000-0000-4000-8000-000000000009</uniqueid>
+<HttpsPort>47984</HttpsPort>
+<HardwareMetricsVersion>2</HardwareMetricsVersion>
+<PowerActionVersion>1</PowerActionVersion>
+<SleepSupported>true</SleepSupported>
+<SleepAllowed>true</SleepAllowed>
+<ExternalPort>47989</ExternalPort>
+<FrameLimiterSupported>true</FrameLimiterSupported>
+<FrameLimiterEnabled>TRUE</FrameLimiterEnabled>
+<VirtualDisplayFrameLimiterEnabled>0</VirtualDisplayFrameLimiterEnabled>
+<FrameLimiterFpsLimitMilliHz>143856</FrameLimiterFpsLimitMilliHz>
+<VirtualDisplayCapable>1</VirtualDisplayCapable>
+<VirtualDisplayDriverReady> 1 </VirtualDisplayDriverReady>
+<VirtualDisplayHDRCapable>0</VirtualDisplayHDRCapable>
+<mac>02:00:00:00:00:09</mac>
+<LocalIP>192.0.2.90</LocalIP>
+<ServerCodecModeSupport>1</ServerCodecModeSupport>
+<PairStatus>1</PairStatus>
+<currentgame>0</currentgame>
+<state>SUNSHINE_SERVER_FREE</state>
+</root>
