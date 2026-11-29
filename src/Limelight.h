@@ -121,6 +121,17 @@ typedef struct _STREAM_CONFIGURATION {
     // (Vibeshine: a=x-ss-audio-codec-offer:AC3|EAC3), the configured channel
     // count is 2 or 6, and the host confirms it. See LiGetNegotiatedAudioCodec().
     int supportedAudioCodecs;
+
+    // Bitrate (Kbps) to use instead of 'bitrate' when supportedVideoFormats
+    // includes PyroWave but the host negotiates a standard codec (for example a
+    // host that advertises PyroWave in serverinfo but leaves the PyroWave
+    // markers out of its RTSP DESCRIBE response). PyroWave needs a much higher
+    // bitrate than H.264/HEVC/AV1, so a client offering both passes its PyroWave
+    // bitrate in 'bitrate' and its standard-codec bitrate here. Zero (the
+    // LiInitializeStreamConfiguration() default) keeps 'bitrate' for every codec,
+    // which is exactly the stock behaviour. See LiGetNegotiatedVideoFormat().
+    // Added by alantian/moonlight-common-c.
+    int pyrowaveFallbackBitrate;
 } STREAM_CONFIGURATION, *PSTREAM_CONFIGURATION;
 
 // Use this function to zero the stream configuration when allocated on the stack or heap
@@ -1354,6 +1365,14 @@ bool LiIsHostPyroWaveCapable(void);
 // STREAM_CONFIGURATION.supportedAudioCodecs and the host offered and confirmed
 // that codec.
 int LiGetNegotiatedAudioCodec(void);
+
+// Returns the single VIDEO_FORMAT_* value negotiated for the current connection,
+// or 0 before the RTSP DESCRIBE exchange. It is the same value passed to the
+// DecoderRendererSetup callback and stays valid until the next LiStartConnection().
+// A client that offered PyroWave together with standard codecs uses it to tell
+// which bitrate is in effect (see STREAM_CONFIGURATION.pyrowaveFallbackBitrate).
+// Added by alantian/moonlight-common-c.
+int LiGetNegotiatedVideoFormat(void);
 
 
 

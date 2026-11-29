@@ -59,6 +59,36 @@ int main(void) {
     CHECK(!LiIsPyroWaveBitstreamCompatible("deadbeef"));
     CHECK(!LiIsPyroWaveBitstreamCompatible("0x186f0393"));
 
+    // Standard-codec bitrate when PyroWave was offered but not negotiated.
+    {
+        const int pyrowaveAndStock = VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_PYROWAVE;
+        const int pyroBitrate = 300000, stockBitrate = 40000;
+
+        // Vibeshine advertising PyroWave in serverinfo but without the DESCRIBE markers
+        // (advertised_video.pyrowave_mode set, active_pyrowave_mode not).
+        static const char* noMarkersSdp =
+            "v=0\r\ns=Sunshine\r\na=fmtp:97 sprop-parameter-sets=AAAAAU\r\n";
+        const int fmt = chooseVideoFormat(pyrowaveAndStock, pyrowaveScm | SCM_HEVC, noMarkersSdp);
+        CHECK(fmt == VIDEO_FORMAT_H265);
+        CHECK(choosePyroWaveFallbackBitrate(pyrowaveAndStock, fmt, pyroBitrate, stockBitrate) == stockBitrate);
+
+        // PyroWave negotiated: keep the PyroWave bitrate.
+        CHECK(chooseVideoFormat(pyrowaveAndStock, pyrowaveScm, vibeshineSdp) == VIDEO_FORMAT_PYROWAVE);
+        CHECK(choosePyroWaveFallbackBitrate(pyrowaveAndStock, VIDEO_FORMAT_PYROWAVE, pyroBitrate, stockBitrate) == pyroBitrate);
+        CHECK(choosePyroWaveFallbackBitrate(pyrowaveAndStock, VIDEO_FORMAT_PYROWAVE_HDR10_444, pyroBitrate, stockBitrate) == pyroBitrate);
+
+        // Fallback off (0, the LiInitializeStreamConfiguration() default) or invalid: stock behaviour.
+        CHECK(choosePyroWaveFallbackBitrate(pyrowaveAndStock, VIDEO_FORMAT_H265, pyroBitrate, 0) == pyroBitrate);
+        CHECK(choosePyroWaveFallbackBitrate(pyrowaveAndStock, VIDEO_FORMAT_H265, pyroBitrate, -1) == pyroBitrate);
+
+        // Client never offered PyroWave: the fallback field is ignored.
+        CHECK(choosePyroWaveFallbackBitrate(VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265, VIDEO_FORMAT_H265,
+                                            stockBitrate, 12345) == stockBitrate);
+
+        // Nothing negotiated yet: unchanged.
+        CHECK(choosePyroWaveFallbackBitrate(pyrowaveAndStock, 0, pyroBitrate, stockBitrate) == pyroBitrate);
+    }
+
     puts("pyrowave negotiation ok");
     return 0;
 }

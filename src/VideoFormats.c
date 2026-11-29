@@ -227,6 +227,17 @@ int getVideoBitStreamFormat(int videoFormat) {
     }
 }
 
+int choosePyroWaveFallbackBitrate(int supportedVideoFormats, int negotiatedVideoFormat,
+                                  int bitrate, int fallbackBitrate) {
+    if ((supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) &&
+            negotiatedVideoFormat != 0 &&
+            !(negotiatedVideoFormat & VIDEO_FORMAT_MASK_PYROWAVE) &&
+            fallbackBitrate > 0) {
+        return fallbackBitrate;
+    }
+    return bitrate;
+}
+
 const char* getAudioCodecSdpName(int audioCodec) {
     switch (audioCodec) {
     case AUDIO_CODEC_AC3:
