@@ -1,3 +1,30 @@
+# Moonlight Streaming Core Library — `vibe` fork
+
+This is **alantian's personal fork** of [moonlight-stream/moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c),
+used by [alantian/moonlight-qt](https://github.com/alantian/moonlight-qt) and
+[alantian/moonlight-android](https://github.com/alantian/moonlight-android).
+
+[![CI (vibe)](https://github.com/alantian/moonlight-common-c/actions/workflows/ci.yml/badge.svg?branch=vibe)](https://github.com/alantian/moonlight-common-c/actions/workflows/ci.yml?query=branch%3Avibe)
+
+
+## What this fork adds over upstream
+
+- PyroWave negotiation, DualSense haptic/speaker PCM, Steam Controller (2026) and capture-timing protocol support — merged from [Nonary/moonlight-common-c](https://github.com/Nonary/moonlight-common-c)
+- PyroWave moved off upstream's MPEG-2/H.263+ wire values and negotiated only when the host's RTSP DESCRIBE advertises it
+- Opt-in AC-3 / E-AC-3 audio negotiation (`STREAM_CONFIGURATION.supportedAudioCodecs`)
+- FEC recovery for hosts that cap the packet size; capture-timing tests built from Vibeshine's packetizer; `MOONLIGHT_CAPTURE_TIMING=0` opt-out
+
+Stock Sunshine/GFE sessions behave exactly like upstream.
+
+## Branches
+
+- **Branches:** `vibe` = this fork (default). `master` = exact mirror of upstream. Upstream and Nonary are
+  merged into `vibe` (never rebased).
+
+Everything below is the original upstream README.
+
+---
+
 # Moonlight Streaming Core Library
 
 Moonlight-common-c contains the core GameStream client code shared between [Moonlight](https://moonlight-stream.org) clients, including [Moonlight PC](https://github.com/moonlight-stream/moonlight-qt), [Moonlight Android](https://github.com/moonlight-stream/moonlight-android), [Moonlight iOS](https://github.com/moonlight-stream/moonlight-ios), and [Moonlight Embedded](https://github.com/moonlight-stream/moonlight-embedded).
