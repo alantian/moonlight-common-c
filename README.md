@@ -11,6 +11,7 @@ used by [alantian/moonlight-qt](https://github.com/alantian/moonlight-qt) and
 
 - PyroWave negotiation, DualSense haptic/speaker PCM, Steam Controller (2026) and capture-timing protocol support — merged from [Nonary/moonlight-common-c](https://github.com/Nonary/moonlight-common-c)
 - PyroWave moved off upstream's MPEG-2/H.263+ wire values and negotiated only when the host's RTSP DESCRIBE advertises it
+- PyroWave host bitstream ids accepted by family (`LiIsPyroWaveBitstreamCompatible()`: 186f0393 and later upstream v1 commits) instead of one exact id, so client and host codec pins can move independently within v1
 - Opt-in AC-3 / E-AC-3 audio negotiation (`STREAM_CONFIGURATION.supportedAudioCodecs`)
 - FEC recovery for hosts that cap the packet size; capture-timing tests built from Vibeshine's packetizer; `MOONLIGHT_CAPTURE_TIMING=0` opt-out
 

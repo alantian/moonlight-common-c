@@ -1173,19 +1173,20 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             isPyroWaveOfferedBySdp(response.payload);
 
         // Amaterasu probes the extension for each launch. Its SDP advertises
-        // a bitstream revision only when this ticket can use PyroWave.
+        // a bitstream revision only when this ticket can use PyroWave, and we
+        // take it only when that revision is in our bitstream family (v1).
         const bool launchScopedOffer = strstr(response.payload, "\r\ns=Amaterasu\r\n") != NULL;
         const bool wantsPyroWave = (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) != 0;
+        const bool hostBitstreamCompatible = LiIsPyroWaveBitstreamCompatible(hostPyroWaveBitstreamId);
         const bool offeredPyroWave = hostPyroWaveCapable &&
-            (!launchScopedOffer || strcmp(hostPyroWaveBitstreamId, PYROWAVE_BITSTREAM_ID) == 0);
+            (!launchScopedOffer || hostBitstreamCompatible);
         const bool pyrowaveFallback = wantsPyroWave && launchScopedOffer && !offeredPyroWave;
         int negotiableVideoFormats = StreamConfig.supportedVideoFormats;
         if (!offeredPyroWave) {
             negotiableVideoFormats &= ~VIDEO_FORMAT_MASK_PYROWAVE;
         }
         if (pyrowaveFallback) {
-            pyrowaveVersionFallback = hostPyroWaveBitstreamId[0] != '\0' &&
-                strcmp(hostPyroWaveBitstreamId, PYROWAVE_BITSTREAM_ID) != 0;
+            pyrowaveVersionFallback = hostPyroWaveBitstreamId[0] != '\0' && !hostBitstreamCompatible;
             Limelog("PyroWave unavailable for this launch; negotiating a standard video codec\n");
             // The launch's HDR mode was chosen using this same client mask.
             // Only negotiate an HDR-capable substitute for an HDR launch.
@@ -1211,11 +1212,16 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
 
         if (NegotiatedVideoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
             if (hostPyroWaveBitstreamId[0] == '\0') {
-                Limelog("PyroWave host did not advertise its bitstream revision (expected %s)\n", PYROWAVE_BITSTREAM_ID);
+                Limelog("PyroWave host did not advertise its bitstream revision (expected %s family, e.g. %s)\n",
+                        PYROWAVE_BITSTREAM_FAMILY, PYROWAVE_BITSTREAM_ID);
             }
-            else if (strcmp(hostPyroWaveBitstreamId, PYROWAVE_BITSTREAM_ID) != 0) {
-                Limelog("WARNING: PyroWave bitstream revision mismatch (host %s, client %s)\n",
-                        hostPyroWaveBitstreamId, PYROWAVE_BITSTREAM_ID);
+            else if (!hostBitstreamCompatible) {
+                Limelog("WARNING: PyroWave bitstream revision %s is not a known %s revision; frames may not decode\n",
+                        hostPyroWaveBitstreamId, PYROWAVE_BITSTREAM_FAMILY);
+            }
+            else {
+                Limelog("PyroWave host bitstream revision %s (%s)\n",
+                        hostPyroWaveBitstreamId, PYROWAVE_BITSTREAM_FAMILY);
             }
         }
         else if (wantsPyroWave && (serverInfo->serverCodecModeSupport & SCM_PYROWAVE) && !hostPyroWaveCapable) {
