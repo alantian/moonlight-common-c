@@ -948,6 +948,10 @@ int LiGetNegotiatedAudioCodec(void) {
     return NegotiatedAudioCodec;
 }
 
+int LiGetNegotiatedVideoFormat(void) {
+    return NegotiatedVideoFormat;
+}
+
 bool parseSdpAttributeToUInt(const char* payload, const char* name, uint32_t* val) {
     // Find the entry for the specified attribute name
     const char* attribute = strstr(payload, name);
@@ -1042,7 +1046,17 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
     // 2. The audio decoder has not declared that it is slow
     // 3. The stream is either local or not surround sound (to prevent MTU issues over the Internet)
     LC_ASSERT(StreamConfig.streamingRemotely != STREAM_CFG_AUTO);
-    if (StreamConfig.bitrate >= HIGH_AUDIO_BITRATE_THRESHOLD &&
+    // This runs before DESCRIBE, so the codec (and with it the bitrate, see
+    // pyrowaveFallbackBitrate) is not known yet. The target address only
+    // matters to GFE, which never offers PyroWave, so use the standard-codec
+    // bitrate whenever this host cannot negotiate PyroWave at all.
+    int preDescribeBitrate = StreamConfig.bitrate;
+    if (!IS_SUNSHINE() || !(serverInfo->serverCodecModeSupport & SCM_PYROWAVE)) {
+        preDescribeBitrate = choosePyroWaveFallbackBitrate(StreamConfig.supportedVideoFormats,
+                                                           VIDEO_FORMAT_H264, StreamConfig.bitrate,
+                                                           StreamConfig.pyrowaveFallbackBitrate);
+    }
+    if (preDescribeBitrate >= HIGH_AUDIO_BITRATE_THRESHOLD &&
             (AudioCallbacks.capabilities & CAPABILITY_SLOW_OPUS_DECODER) == 0 &&
             (StreamConfig.streamingRemotely != STREAM_CFG_REMOTE || CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(StreamConfig.audioConfiguration) <= 2)) {
         // If we have an RTSP URL string and it was successfully parsed and copied, use that string
@@ -1227,6 +1241,20 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
         else if (wantsPyroWave && (serverInfo->serverCodecModeSupport & SCM_PYROWAVE) && !hostPyroWaveCapable) {
             Limelog("Host sets SCM bit 0x%08x without PyroWave DESCRIBE markers (upstream MPEG-2); not using PyroWave\n",
                     SCM_PYROWAVE);
+        }
+
+        // PyroWave was offered together with standard codecs but not negotiated:
+        // switch to the client's standard-codec bitrate before any SDP uses it.
+        {
+            const int streamBitrate = choosePyroWaveFallbackBitrate(StreamConfig.supportedVideoFormats,
+                                                                    NegotiatedVideoFormat,
+                                                                    StreamConfig.bitrate,
+                                                                    StreamConfig.pyrowaveFallbackBitrate);
+            if (streamBitrate != StreamConfig.bitrate) {
+                Limelog("PyroWave not negotiated; using the standard codec bitrate %d Kbps instead of %d Kbps\n",
+                        streamBitrate, StreamConfig.bitrate);
+                StreamConfig.bitrate = streamBitrate;
+            }
         }
 
         if ((NegotiatedVideoFormat & VIDEO_FORMAT_MASK_H264) &&

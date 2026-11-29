@@ -41,6 +41,23 @@ int chooseVideoFormat(int supportedVideoFormats, int serverCodecModeSupport, con
 int getVideoBitStreamFormat(int videoFormat);
 
 /**
+ * @brief Pick the stream bitrate once the video codec is known.
+ *
+ * A client that offers PyroWave together with standard codecs passes its
+ * PyroWave bitrate as the stream bitrate and its standard-codec bitrate as the
+ * fallback. The fallback applies only when PyroWave was offered, a standard
+ * codec was negotiated and the fallback is positive.
+ *
+ * @param supportedVideoFormats STREAM_CONFIGURATION.supportedVideoFormats.
+ * @param negotiatedVideoFormat Negotiated VIDEO_FORMAT value (0 = none).
+ * @param bitrate STREAM_CONFIGURATION.bitrate.
+ * @param fallbackBitrate STREAM_CONFIGURATION.pyrowaveFallbackBitrate (0 = off).
+ * @return The bitrate to use for the stream.
+ */
+int choosePyroWaveFallbackBitrate(int supportedVideoFormats, int negotiatedVideoFormat,
+                                  int bitrate, int fallbackBitrate);
+
+/**
  * @brief Choose the audio codec to accept from a Vibeshine DESCRIBE offer.
  *
  * The host offers at most one compressed codec with a single
