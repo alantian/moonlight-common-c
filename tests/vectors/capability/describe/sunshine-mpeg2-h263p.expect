@@ -1,0 +1,10 @@
+# Stock Sunshine with MPEG-2/H.263+ enabled (codec lines use CRLF, as Sunshine's
+# describe_video_codecs() writes them). SCM_MPEG2 == SCM_PYROWAVE, but there are no
+# PyroWave markers: a PyroWave client must get a stock codec, never MPEG-2 as "PyroWave".
+scm=41943297
+pyrowave.offered=0
+pyrowave.bitstream=
+pyrowave.bitstream_compatible=0
+video.h264+pyrowave+pyrowave_hdr10=H264
+video.mpeg2=MPEG2
+audio.ac3+eac3.2ch=OPUS

@@ -1,0 +1,13 @@
+# Vibeshine stable (paired HTTPS), PyroWave disabled: virtual display ready,
+# sleep allowed for this client, hardware metrics on, frame limiter on at 60 FPS.
+paired=1
+gfe=0
+scm=2032385
+pyrowave.advertised=0
+pyrowave.calibration=0
+virtual_display.capable=1
+virtual_display.driver_ready=1
+virtual_display.hdr=1
+sleep=1
+hardware_metrics=1
+frame_limiter=On (60 FPS)

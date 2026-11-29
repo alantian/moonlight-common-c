@@ -1,0 +1,14 @@
+# Vibeshine with PyroWave enabled and the UDP link probe (paired HTTPS): all four
+# SCM_PYROWAVE* bits plus the PyroWave* keys. Sleep supported but not allowed for
+# this client; virtual display driver not ready; limiter only for virtual displays.
+paired=1
+gfe=0
+scm=127861505
+pyrowave.advertised=1
+pyrowave.calibration=1
+virtual_display.capable=1
+virtual_display.driver_ready=0
+virtual_display.hdr=1
+sleep=0
+hardware_metrics=1
+frame_limiter=On for virtual displays (59.94 FPS)

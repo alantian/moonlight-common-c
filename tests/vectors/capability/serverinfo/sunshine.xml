@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+<hostname>vector-sunshine</hostname>
+<appversion>7.1.431.-1</appversion>
+<GfeVersion>3.23.0.74</GfeVersion>
+<uniqueid>00000000-0000-4000-8000-000000000002</uniqueid>
+<HttpsPort>47984</HttpsPort>
+<ExternalPort>47989</ExternalPort>
+<MaxLumaPixelsHEVC>1869449984</MaxLumaPixelsHEVC>
+<mac>02:00:00:00:00:02</mac>
+<LocalIP>192.0.2.20</LocalIP>
+<ServerCodecModeSupport>197377</ServerCodecModeSupport>
+<PairStatus>1</PairStatus>
+<currentgame>0</currentgame>
+<state>SUNSHINE_SERVER_FREE</state>
+</root>

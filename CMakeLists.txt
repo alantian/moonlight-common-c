@@ -112,6 +112,11 @@ if (BUILD_ABI_REGRESSION_TESTS)
   target_include_directories(test_audio_codec_negotiation PRIVATE $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
   add_test(NAME audio_codec_negotiation COMMAND test_audio_codec_negotiation)
 
+  # Shared host-capability vectors (also read by the clients' tests)
+  add_executable(test_capability_vectors tests/test_capability_vectors.c src/VideoFormats.c)
+  target_include_directories(test_capability_vectors PRIVATE $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
+  add_test(NAME capability_vectors COMMAND test_capability_vectors ${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/capability)
+
   add_executable(test_speaker_owner_arrival tests/test_speaker_owner_arrival.c)
   target_compile_definitions(test_speaker_owner_arrival PRIVATE $<TARGET_PROPERTY:moonlight-common-c,COMPILE_DEFINITIONS>)
   target_include_directories(test_speaker_owner_arrival PRIVATE $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)

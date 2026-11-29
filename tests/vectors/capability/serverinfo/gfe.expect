@@ -1,0 +1,13 @@
+# Stock GeForce Experience (paired). No fork key; every fork feature off.
+# Clients keep the placeholder uniqueid 0123456789ABCDEF for GFE (gfe=1).
+paired=1
+gfe=1
+scm=259
+pyrowave.advertised=0
+pyrowave.calibration=0
+virtual_display.capable=0
+virtual_display.driver_ready=0
+virtual_display.hdr=0
+sleep=0
+hardware_metrics=0
+frame_limiter=

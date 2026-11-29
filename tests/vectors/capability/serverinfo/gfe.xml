@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<root protocol_version="0.1" query="serverinfo" status_code="200" status_message="OK">
+<hostname>vector-gfe</hostname>
+<appversion>7.1.450.0</appversion>
+<GfeVersion>3.28.0.417</GfeVersion>
+<uniqueid>00000000000000000000000000000001</uniqueid>
+<HttpsPort>47984</HttpsPort>
+<ExternalPort>47989</ExternalPort>
+<MaxLumaPixelsH264>1329120</MaxLumaPixelsH264>
+<MaxLumaPixelsHEVC>8912896</MaxLumaPixelsHEVC>
+<mac>02:00:00:00:00:01</mac>
+<LocalIP>192.0.2.10</LocalIP>
+<ServerCodecModeSupport>259</ServerCodecModeSupport>
+<SupportedDisplayMode>
+<DisplayMode><Width>1920</Width><Height>1080</Height><RefreshRate>60</RefreshRate></DisplayMode>
+</SupportedDisplayMode>
+<PairStatus>1</PairStatus>
+<currentgame>0</currentgame>
+<state>MJOLNIR_STATE_SERVER_AVAILABLE</state>
+</root>

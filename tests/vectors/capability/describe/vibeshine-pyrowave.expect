@@ -1,0 +1,8 @@
+# Vibeshine with PyroWave enabled: rtpmap 99 marker + bitstream 186f0393 (v1 family).
+scm=127861505
+pyrowave.offered=1
+pyrowave.bitstream=186f0393
+pyrowave.bitstream_compatible=1
+video.h264+pyrowave+pyrowave_hdr10=PYROWAVE_HDR10
+video.mpeg2=NONE
+audio.ac3+eac3.2ch=OPUS

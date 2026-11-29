@@ -1,0 +1,14 @@
+# Vibeshine with PyroWave enabled, as seen over plain HTTP before pairing: the SCM
+# bits are there but the paired-only keys (PyroWave*, PowerAction*, metrics) are not.
+# Virtual display unsupported (e.g. a Linux host without independent outputs).
+paired=0
+gfe=0
+scm=127861505
+pyrowave.advertised=1
+pyrowave.calibration=0
+virtual_display.capable=0
+virtual_display.driver_ready=0
+virtual_display.hdr=0
+sleep=0
+hardware_metrics=0
+frame_limiter=Off
