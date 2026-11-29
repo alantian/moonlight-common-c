@@ -20,6 +20,10 @@ Stock Sunshine/GFE sessions behave exactly like upstream.
 
 - **Branches:** `vibe` = this fork (default). `master` = exact mirror of upstream. Upstream and Nonary are
   merged into `vibe` (never rebased).
+- **Workspace:** this fork is maintained together with its sibling forks (Qt, Android, iOS, common-c) from
+  [alantian/moonlight-workspace](https://github.com/alantian/moonlight-workspace) — the public, agent-driven control
+  plane: repo manifest, sync / port / build / release tools, backlog and fork surveys. Use it to build these clients
+  yourself, or to run the same workflow on your own forks.
 
 Everything below is the original upstream README.
 
