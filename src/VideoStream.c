@@ -134,6 +134,20 @@ static void VideoReceiveThreadProc(void* context) {
             }
         }
 
+        // If the queue is holding deferred packets, we can't wait for the full receive
+        // timeout because they must be processed when their deferral time is up.
+        int deferredTimeoutMs = RtpvGetDeferredPacketTimeoutMs(&rtpQueue);
+        if (deferredTimeoutMs >= 0) {
+            struct pollfd pfd;
+
+            pfd.fd = rtpSocket;
+            pfd.events = POLLIN;
+            if (pollSockets(&pfd, 1, deferredTimeoutMs) == 0) {
+                RtpvCheckDeferredPackets(&rtpQueue);
+                continue;
+            }
+        }
+
         err = recvUdpSocket(rtpSocket,
                             encrypted ? encryptedBuffer : buffer,
                             receiveSize,
@@ -156,9 +170,6 @@ static void VideoReceiveThreadProc(void* context) {
                     break;
                 }
             }
-
-            // Don't let deferred packets wait for the next packet to arrive
-            RtpvCheckDeferredPackets(&rtpQueue);
 
             // Receive timed out; try again
             continue;

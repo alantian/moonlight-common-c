@@ -22,6 +22,10 @@
 // than immediately giving up on the current FEC block, we will hold on to up
 // to this many packets from later blocks for at most this long to give the
 // remaining packets a chance to arrive.
+//
+// NB: This also means that the loss of a frame is detected (and reported to
+// the host) up to this much later while receivedOosData is set, which is for
+// SPECULATIVE_RFI_COOLDOWN_PERIOD_US after the last OOS packet.
 #define REORDER_MAX_DEFERRED_PACKETS 64
 #define REORDER_MAX_DEFERRAL_TIME_US 25000
 
@@ -930,10 +934,26 @@ static void processDeferredPackets(PRTP_VIDEO_QUEUE queue, bool fecBlockChanged)
     }
 }
 
-// This must be called periodically while no packets are being received to ensure
-// deferred packets don't wait indefinitely on an FEC block that will never complete.
+// This must be called when RtpvGetDeferredPacketTimeoutMs() has elapsed without receiving
+// a packet to ensure deferred packets don't wait on an FEC block that will never complete.
 void RtpvCheckDeferredPackets(PRTP_VIDEO_QUEUE queue) {
     processDeferredPackets(queue, false);
+}
+
+// Returns the time in milliseconds until RtpvCheckDeferredPackets() must be called
+// or -1 if there are no deferred packets
+int RtpvGetDeferredPacketTimeoutMs(PRTP_VIDEO_QUEUE queue) {
+    if (queue->deferredPacketList.count == 0) {
+        return -1;
+    }
+
+    uint64_t elapsedUs = PltGetMicroseconds() - queue->deferredSinceUs;
+    if (elapsedUs >= REORDER_MAX_DEFERRAL_TIME_US) {
+        return 0;
+    }
+
+    // Round up to avoid waking up before the deferral time has elapsed
+    return (int)((REORDER_MAX_DEFERRAL_TIME_US - elapsedUs + 999) / 1000);
 }
 
 int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry) {
