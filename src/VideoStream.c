@@ -157,6 +157,9 @@ static void VideoReceiveThreadProc(void* context) {
                 }
             }
 
+            // Don't let deferred packets wait for the next packet to arrive
+            RtpvCheckDeferredPackets(&rtpQueue);
+
             // Receive timed out; try again
             continue;
         }

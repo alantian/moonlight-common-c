@@ -34,6 +34,8 @@ typedef struct _RTP_VIDEO_QUEUE_STATS {
 typedef struct _RTP_VIDEO_QUEUE {
     RTPV_QUEUE_LIST pendingFecBlockList;
     RTPV_QUEUE_LIST completedFecBlockList;
+    RTPV_QUEUE_LIST deferredPacketList;
+    uint64_t deferredSinceUs;
 
     uint64_t bufferFirstRecvTimeUs;
     uint32_t bufferLowestSequenceNumber;
@@ -68,6 +70,7 @@ typedef struct _RTP_VIDEO_QUEUE {
 void RtpvInitializeQueue(PRTP_VIDEO_QUEUE queue);
 void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue);
 int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry);
+void RtpvCheckDeferredPackets(PRTP_VIDEO_QUEUE queue);
 uint32_t RtpvGetCurrentFrameNumber(PRTP_VIDEO_QUEUE queue);
 void RtpvSubmitQueuedPackets(PRTP_VIDEO_QUEUE queue);
 void RtpvGetStats(PRTP_VIDEO_QUEUE queue, PRTP_VIDEO_STATS stats);
