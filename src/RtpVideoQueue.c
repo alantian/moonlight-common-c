@@ -817,11 +817,6 @@ static PNV_VIDEO_PACKET getNvPacket(PRTP_PACKET packet) {
 // If allowDeferral is false, a packet from a later FEC block or frame will cause us to give
 // up on the current one rather than being deferred.
 static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry, bool allowDeferral) {
-    if (isBefore16(packet->sequenceNumber, queue->nextContiguousSequenceNumber)) {
-        // Reject packets behind our current buffer window
-        return RTPF_RET_REJECTED;
-    }
-
     int dataOffset = sizeof(*packet);
     if (packet->header & FLAG_EXTENSION) {
         dataOffset += 4; // 2 additional fields
@@ -831,10 +826,28 @@ static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRT
 
 #ifndef LC_FUZZING
     if (isBefore32(nvPacket->frameIndex, queue->currentFrameNumber)) {
+        // If this packet belongs to a frame that we gave up on because a packet from a later
+        // frame had already arrived, the host is sending us OOS data. queuePacket() can't
+        // detect this because it only looks at the packets of a single FEC block.
+        if (queue->skippedFrames && !isBefore32(nvPacket->frameIndex, queue->firstSkippedFrameNumber) &&
+                !isBefore32(queue->lastSkippedFrameNumber, nvPacket->frameIndex)) {
+            queue->lastOosFramePresentationTimestamp = ((uint64_t)packet->timestamp * 1000) / PTS_DIVISOR;
+            if (!queue->receivedOosData) {
+                Limelog("Leaving speculative RFI mode after OOS video data from frame %u\n",
+                        nvPacket->frameIndex);
+                queue->receivedOosData = true;
+            }
+        }
+
         // Reject frames behind our current frame number
         return RTPF_RET_REJECTED;
     }
 #endif
+
+    if (isBefore16(packet->sequenceNumber, queue->nextContiguousSequenceNumber)) {
+        // Reject packets behind our current buffer window
+        return RTPF_RET_REJECTED;
+    }
 
     uint32_t fecIndex = (nvPacket->fecInfo & 0x3FF000) >> 12;
     uint8_t fecCurrentBlockNumber = (nvPacket->multiFecBlocks >> 4) & 0x3;
@@ -983,6 +996,11 @@ static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRT
         // after successfully processing a frame.
         if (queue->currentFrameNumber != nvPacket->frameIndex) {
             LC_ASSERT_VT(queue->currentFrameNumber < nvPacket->frameIndex);
+
+            // Remember which frames we skipped in case their packets arrive later
+            queue->firstSkippedFrameNumber = queue->currentFrameNumber;
+            queue->lastSkippedFrameNumber = nvPacket->frameIndex - 1;
+            queue->skippedFrames = true;
 
             // If the frame immediately preceding this one was lost, we may have already
             // reported it using our speculative RFI logic. Don't report it again.
