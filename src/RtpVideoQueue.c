@@ -550,6 +550,13 @@ uint32_t RtpvGetCurrentFrameNumber(PRTP_VIDEO_QUEUE queue) {
     return queue->currentFrameNumber;
 }
 
+// Returns true if this frame is behind our current frame number because we gave up
+// on it when a packet from a later frame arrived, rather than because we completed it.
+bool RtpvIsSkippedFrame(PRTP_VIDEO_QUEUE queue, uint32_t frameNumber) {
+    return queue->skippedFrames && !isBefore32(frameNumber, queue->firstSkippedFrameNumber) &&
+           !isBefore32(queue->lastSkippedFrameNumber, frameNumber);
+}
+
 static PNV_VIDEO_PACKET getNvPacket(PRTP_PACKET packet) {
     int dataOffset = sizeof(*packet);
     if (packet->header & FLAG_EXTENSION) {
@@ -575,8 +582,7 @@ static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRT
         // If this packet belongs to a frame that we gave up on because a packet from a later
         // frame had already arrived, the host is sending us OOS data. queuePacket() can't
         // detect this because it only looks at the packets of a single FEC block.
-        if (queue->skippedFrames && !isBefore32(nvPacket->frameIndex, queue->firstSkippedFrameNumber) &&
-                !isBefore32(queue->lastSkippedFrameNumber, nvPacket->frameIndex)) {
+        if (RtpvIsSkippedFrame(queue, nvPacket->frameIndex)) {
             queue->lastOosFramePresentationTimestamp = ((uint64_t)packet->timestamp * 1000) / PTS_DIVISOR;
             if (!queue->receivedOosData) {
                 Limelog("Leaving speculative RFI mode after OOS video data from frame %u\n",
