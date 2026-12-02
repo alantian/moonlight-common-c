@@ -574,11 +574,6 @@ static PNV_VIDEO_PACKET getNvPacket(PRTP_PACKET packet) {
 // If allowDeferral is false, a packet from a later FEC block or frame will cause us to give
 // up on the current one rather than being deferred.
 static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry, bool allowDeferral) {
-    int dataOffset = sizeof(*packet);
-    if (packet->header & FLAG_EXTENSION) {
-        dataOffset += 4; // 2 additional fields
-    }
-
     PNV_VIDEO_PACKET nvPacket = getNvPacket(packet);
 
 #ifndef LC_FUZZING
@@ -787,7 +782,7 @@ static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRT
     LC_ASSERT_VT(fecCurrentBlockNumber == queue->multiFecCurrentBlockNumber);
     LC_ASSERT_VT(((nvPacket->multiFecBlocks >> 6) & 0x3) == queue->multiFecLastBlockNumber);
 
-    LC_ASSERT_VT((nvPacket->flags & FLAG_EOF) || length - dataOffset == StreamConfig.packetSize);
+    LC_ASSERT_VT((nvPacket->flags & FLAG_EOF) || length - (int)((char*)nvPacket - (char*)packet) == StreamConfig.packetSize);
     if (!queuePacket(queue, packetEntry, packet, length, !isBefore16(packet->sequenceNumber, queue->bufferFirstParitySequenceNumber), false)) {
         return RTPF_RET_REJECTED;
     }
