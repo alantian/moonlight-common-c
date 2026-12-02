@@ -22,6 +22,10 @@
 // than immediately giving up on the current FEC block, we will hold on to up
 // to this many packets from later blocks for at most this long to give the
 // remaining packets a chance to arrive.
+//
+// NB: This also means that the loss of a frame is detected (and reported to
+// the host) up to this much later while receivedOosData is set, which is for
+// SPECULATIVE_RFI_COOLDOWN_PERIOD_US after the last OOS packet.
 #define REORDER_MAX_DEFERRED_PACKETS 64
 #define REORDER_MAX_DEFERRAL_TIME_US 25000
 
@@ -804,6 +808,13 @@ uint32_t RtpvGetCurrentFrameNumber(PRTP_VIDEO_QUEUE queue) {
     return queue->currentFrameNumber;
 }
 
+// Returns true if this frame is behind our current frame number because we gave up
+// on it when a packet from a later frame arrived, rather than because we completed it.
+bool RtpvIsSkippedFrame(PRTP_VIDEO_QUEUE queue, uint32_t frameNumber) {
+    return queue->skippedFrames && !isBefore32(frameNumber, queue->firstSkippedFrameNumber) &&
+           !isBefore32(queue->lastSkippedFrameNumber, frameNumber);
+}
+
 static PNV_VIDEO_PACKET getNvPacket(PRTP_PACKET packet) {
     int dataOffset = sizeof(*packet);
     if (packet->header & FLAG_EXTENSION) {
@@ -817,20 +828,15 @@ static PNV_VIDEO_PACKET getNvPacket(PRTP_PACKET packet) {
 // If allowDeferral is false, a packet from a later FEC block or frame will cause us to give
 // up on the current one rather than being deferred.
 static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry, bool allowDeferral) {
-    int dataOffset = sizeof(*packet);
-    if (packet->header & FLAG_EXTENSION) {
-        dataOffset += 4; // 2 additional fields
-    }
-
     PNV_VIDEO_PACKET nvPacket = getNvPacket(packet);
+    int dataOffset = (int)((char*)nvPacket - (char*)packet);
 
 #ifndef LC_FUZZING
     if (isBefore32(nvPacket->frameIndex, queue->currentFrameNumber)) {
         // If this packet belongs to a frame that we gave up on because a packet from a later
         // frame had already arrived, the host is sending us OOS data. queuePacket() can't
         // detect this because it only looks at the packets of a single FEC block.
-        if (queue->skippedFrames && !isBefore32(nvPacket->frameIndex, queue->firstSkippedFrameNumber) &&
-                !isBefore32(queue->lastSkippedFrameNumber, nvPacket->frameIndex)) {
+        if (RtpvIsSkippedFrame(queue, nvPacket->frameIndex)) {
             queue->lastOosFramePresentationTimestamp = ((uint64_t)packet->timestamp * 1000) / PTS_DIVISOR;
             if (!queue->receivedOosData) {
                 Limelog("Leaving speculative RFI mode after OOS video data from frame %u\n",
@@ -1252,10 +1258,26 @@ static void processDeferredPackets(PRTP_VIDEO_QUEUE queue, bool fecBlockChanged)
     }
 }
 
-// This must be called periodically while no packets are being received to ensure
-// deferred packets don't wait indefinitely on an FEC block that will never complete.
+// This must be called when RtpvGetDeferredPacketTimeoutMs() has elapsed without receiving
+// a packet to ensure deferred packets don't wait on an FEC block that will never complete.
 void RtpvCheckDeferredPackets(PRTP_VIDEO_QUEUE queue) {
     processDeferredPackets(queue, false);
+}
+
+// Returns the time in milliseconds until RtpvCheckDeferredPackets() must be called
+// or -1 if there are no deferred packets
+int RtpvGetDeferredPacketTimeoutMs(PRTP_VIDEO_QUEUE queue) {
+    if (queue->deferredPacketList.count == 0) {
+        return -1;
+    }
+
+    uint64_t elapsedUs = PltGetMicroseconds() - queue->deferredSinceUs;
+    if (elapsedUs >= REORDER_MAX_DEFERRAL_TIME_US) {
+        return 0;
+    }
+
+    // Round up to avoid waking up before the deferral time has elapsed
+    return (int)((REORDER_MAX_DEFERRAL_TIME_US - elapsedUs + 999) / 1000);
 }
 
 int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry) {

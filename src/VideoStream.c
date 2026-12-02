@@ -144,6 +144,20 @@ static void VideoReceiveThreadProc(void* context) {
             }
         }
 
+        // If the queue is holding deferred packets, we can't wait for the full receive
+        // timeout because they must be processed when their deferral time is up.
+        int deferredTimeoutMs = RtpvGetDeferredPacketTimeoutMs(&rtpQueue);
+        if (deferredTimeoutMs >= 0) {
+            struct pollfd pfd;
+
+            pfd.fd = rtpSocket;
+            pfd.events = POLLIN;
+            if (pollSockets(&pfd, 1, deferredTimeoutMs) == 0) {
+                RtpvCheckDeferredPackets(&rtpQueue);
+                continue;
+            }
+        }
+
         if (usePartialFrameTimeout) {
             int timeoutMs = UDP_RECV_POLL_TIMEOUT_MS;
             uint64_t deadlineUs = RtpvGetPendingFrameDeadlineUs(&rtpQueue);
@@ -192,9 +206,6 @@ static void VideoReceiveThreadProc(void* context) {
                     break;
                 }
             }
-
-            // Don't let deferred packets wait for the next packet to arrive
-            RtpvCheckDeferredPackets(&rtpQueue);
 
             // Receive timed out; try again
             continue;
@@ -246,7 +257,14 @@ static void VideoReceiveThreadProc(void* context) {
             // couldn't already do. If they're not on-link, we just throw their malicious
             // traffic away (as mentioned in the paragraph above) and continue accepting
             // legitmate video traffic.
-            if (encHeader->frameNumber && LE32(encHeader->frameNumber) < RtpvGetCurrentFrameNumber(&rtpQueue)) {
+            //
+            // The exception is a frame that we skipped when a packet from a later frame arrived.
+            // The queue needs to see those packets to detect that the host is sending OOS data.
+            // They are not trusted any more than other packets (the queue only looks at them
+            // after successful decryption) and it's only the most recently skipped frames, so
+            // this costs at most the decryption of those frames' packets.
+            if (encHeader->frameNumber && LE32(encHeader->frameNumber) < RtpvGetCurrentFrameNumber(&rtpQueue) &&
+                    !RtpvIsSkippedFrame(&rtpQueue, LE32(encHeader->frameNumber))) {
                 continue;
             }
 
