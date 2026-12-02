@@ -856,7 +856,11 @@ static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRT
         // NB: We don't do this for hosts that deliver packets in order, because we would just
         // be delaying the detection of the loss. In that case, a packet from a later FEC block
         // means the remaining packets of the current one are not going to arrive.
+        //
+        // PyroWave is excluded: its incomplete blocks are delivered with holes at the next
+        // boundary or deadline (loss costs detail, not timing), so it must not wait here.
         if (allowDeferral && queue->receivedOosData &&
+                !(NegotiatedVideoFormat & VIDEO_FORMAT_MASK_PYROWAVE) &&
                 (queue->currentFrameNumber != nvPacket->frameIndex ||
                  queue->multiFecCurrentBlockNumber != fecCurrentBlockNumber)) {
             if (queue->deferredPacketList.count == 0) {

@@ -34,7 +34,11 @@ void testSawFrame(uint32_t frameIndex) { (void)frameIndex; }
 void testFecStatus(PSS_FRAME_FEC_STATUS fecStatus) { (void)fecStatus; }
 bool testRfiEnabled(void) { return false; }
 
+static int unrecoverableFrames;
 static void logMessage(const char* format, ...) {
+    if (strncmp(format, "Unrecoverable frame", 19) == 0) {
+        ++unrecoverableFrames;
+    }
     if (getenv("CANARY_TEST_VERBOSE")) {
         va_list args;
         va_start(args, format);
@@ -577,6 +581,234 @@ static void runPyroWave(int clientPacketSize, int hostPacketSize, bool captureTi
     stopClient();
 }
 
+// ---------------------------------------------------------------------------
+// Reordering across frame boundaries (RtpVideoQueue deferred packets)
+// ---------------------------------------------------------------------------
+#define REORDER_FRAMES 4
+static uint8_t reorderFrames[REORDER_FRAMES][400 * 1024];
+static size_t reorderSizes[REORDER_FRAMES];
+static bool reorderIdr[REORDER_FRAMES];
+static int reorderFirst[REORDER_FRAMES + 1]; // wire[] index of each frame's first packet
+static int reorderCount;
+static bool reorderSent[MAX_WIRE_PACKETS];
+
+static void reorderQueueFrame(HOST* h, size_t size, bool idr) {
+    int n = reorderCount++;
+    reorderSizes[n] = makeH264(reorderFrames[n], size, idr);
+    reorderIdr[n] = idr;
+    reorderFirst[n] = wireCount;
+    hostSendFrame(h, reorderFrames[n], reorderSizes[n], idr ? 2 : 1, (uint16_t)(50 + n), 0, 0);
+    reorderFirst[n + 1] = wireCount;
+}
+
+// Packet i of frame f; negative i counts from the frame's last packet (-1)
+static void reorderSend(int f, int i) {
+    int index = i >= 0 ? reorderFirst[f] + i : reorderFirst[f + 1] + i;
+    if (!reorderSent[index]) {
+        reorderSent[index] = true;
+        clientReceive(&wire[index]);
+    }
+}
+
+static void reorderLose(int f, int i) {
+    reorderSent[i >= 0 ? reorderFirst[f] + i : reorderFirst[f + 1] + i] = true;
+}
+
+// The frame's packets that were not sent (or lost) yet, in order
+static void reorderSendRest(int f) {
+    for (int i = reorderFirst[f]; i < reorderFirst[f + 1]; i++) reorderSend(f, i - reorderFirst[f]);
+}
+
+static void reorderCheckFrame(int f, size_t shardPayload) {
+    EXPECT e = {reorderFrames[f], reorderSizes[f], 0, (uint16_t)(50 + f),
+                reorderIdr[f] ? FRAME_TYPE_IDR : FRAME_TYPE_PFRAME, true, shardPayload, 8, 0, NULL};
+    checkFrame(&e);
+}
+
+static void reorderEnd(void) {
+    for (int i = 0; i < wireCount; i++) free(wire[i].data);
+    wireCount = 0;
+    reorderCount = 0;
+    memset(reorderSent, 0, sizeof(reorderSent));
+}
+
+static void runReorder(uint32_t firstSequenceNumber) {
+    HOST h;
+    const int packetSize = 1392;
+    const size_t shardPayload = packetSize - 16;
+    hostInit(&h, packetSize, false, false, 20);
+    h.lowseq = firstSequenceNumber;
+    startClient(VIDEO_FORMAT_H264, packetSize, false);
+    // As in a stream that has been running for a while
+    rtpQueue.nextContiguousSequenceNumber = U16(firstSequenceNumber);
+    unrecoverableFrames = 0;
+
+    // A host that delivers in order: a packet of the next frame ends the current
+    // frame at once (nothing is deferred), so loss detection is not delayed.
+    reorderQueueFrame(&h, 6000, true);
+    reorderQueueFrame(&h, 6000, false);
+    reorderQueueFrame(&h, 6000, true);
+    reorderSendRest(0);
+    reorderCheckFrame(0, shardPayload);
+    reorderLose(1, 0); reorderLose(1, 1); reorderLose(1, 2); reorderLose(1, 3);
+    reorderSendRest(1);
+    CHECK(!rtpQueue.receivedOosData);
+    reorderSend(2, 0);
+    CHECK(rtpQueue.deferredPacketList.count == 0);
+    CHECK(rtpQueue.currentFrameNumber == 3);
+    CHECK(unrecoverableFrames == 1);
+    reorderSendRest(2);
+    reorderCheckFrame(2, shardPayload);
+    reorderEnd();
+
+    // Reordering within a frame marks the host as one that sends OOS data
+    reorderQueueFrame(&h, 6000, false);
+    reorderSend(0, 1);
+    reorderSendRest(0);
+    reorderCheckFrame(0, shardPayload);
+    CHECK(rtpQueue.receivedOosData);
+    reorderEnd();
+
+    // A packet of the next frame overtakes the last packets of the current one
+    reorderQueueFrame(&h, 6000, false);
+    reorderQueueFrame(&h, 6000, false);
+    reorderQueueFrame(&h, 6000, false);
+    reorderSend(0, 0); reorderSend(0, 1);
+    reorderSend(1, 2);
+    checkNoFrame();
+    CHECK(rtpQueue.deferredPacketList.count == 1);
+    reorderSendRest(0);
+    reorderCheckFrame(0, shardPayload);
+    CHECK(rtpQueue.deferredPacketList.count == 0);
+    reorderSendRest(1);
+    reorderCheckFrame(1, shardPayload);
+    reorderSendRest(2);
+    reorderCheckFrame(2, shardPayload);
+    reorderEnd();
+
+    // ... and packets of the next two frames arrive before the current one starts,
+    // the later frame first
+    reorderQueueFrame(&h, 6000, false);
+    reorderQueueFrame(&h, 6000, false);
+    reorderQueueFrame(&h, 6000, false);
+    reorderSend(2, 0);
+    reorderSend(1, 3);
+    reorderSend(2, -1);
+    CHECK(rtpQueue.deferredPacketList.count == 3);
+    reorderSendRest(0);
+    reorderCheckFrame(0, shardPayload);
+    CHECK(rtpQueue.deferredPacketList.count == 2);
+    reorderSendRest(1);
+    reorderCheckFrame(1, shardPayload);
+    CHECK(rtpQueue.deferredPacketList.count == 0);
+    reorderSendRest(2);
+    reorderCheckFrame(2, shardPayload);
+    reorderEnd();
+
+    // The current frame completes through FEC when its late packets arrive, and a
+    // complete deferred frame follows it immediately
+    reorderQueueFrame(&h, 6000, false);
+    reorderQueueFrame(&h, 3000, false);
+    reorderLose(0, 1);
+    reorderSend(0, 0);
+    reorderSendRest(1);
+    checkNoFrame();
+    reorderSendRest(0);
+    reorderCheckFrame(0, shardPayload);
+    reorderCheckFrame(1, shardPayload);
+    CHECK(rtpQueue.deferredPacketList.count == 0);
+    reorderEnd();
+
+    // A later FEC block of the same frame overtakes the current block
+    reorderQueueFrame(&h, 300000, false);
+    reorderQueueFrame(&h, 6000, false);
+    reorderSend(0, 0);
+    reorderSend(0, -1);  // parity packet of the last block
+    reorderSend(0, 150); // data packet of a later block
+    reorderSend(1, 0);
+    CHECK(rtpQueue.deferredPacketList.count == 3);
+    reorderSendRest(0);
+    reorderCheckFrame(0, shardPayload);
+    reorderSendRest(1);
+    reorderCheckFrame(1, shardPayload);
+    CHECK(rtpQueue.deferredPacketList.count == 0);
+    CHECK(unrecoverableFrames == 1);
+    reorderEnd();
+
+    // An unrecoverable frame is given up after enough packets of later frames have
+    // been deferred, exactly once, and the later frames are not lost
+    reorderQueueFrame(&h, 6000, false);
+    reorderQueueFrame(&h, 300000, true);
+    reorderQueueFrame(&h, 6000, false);
+    reorderLose(0, 1); reorderLose(0, 2); reorderLose(0, 3); reorderLose(0, -1);
+    reorderSendRest(0);
+    for (int i = 0; i < REORDER_MAX_DEFERRED_PACKETS; i++) reorderSend(1, i);
+    CHECK(rtpQueue.deferredPacketList.count == REORDER_MAX_DEFERRED_PACKETS);
+    CHECK(unrecoverableFrames == 1);
+    reorderSend(1, REORDER_MAX_DEFERRED_PACKETS);
+    CHECK(unrecoverableFrames == 2);
+    CHECK(rtpQueue.currentFrameNumber == h.frameIndex - 2);
+    // Its late packets are rejected now
+    reorderSent[reorderFirst[0] + 1] = false;
+    reorderSend(0, 1);
+    reorderSendRest(1);
+    CHECK(unrecoverableFrames == 2);
+    reorderCheckFrame(1, shardPayload);
+    reorderSendRest(2);
+    reorderCheckFrame(2, shardPayload);
+    reorderEnd();
+
+    // ... or after the deferral time, here with the next frame already complete
+    reorderQueueFrame(&h, 6000, false);
+    reorderQueueFrame(&h, 6000, true);
+    reorderLose(0, 0); reorderLose(0, 1); reorderLose(0, 2); reorderLose(0, 3);
+    reorderSendRest(0);
+    reorderSendRest(1);
+    RtpvCheckDeferredPackets(&rtpQueue);
+    checkNoFrame();
+    CHECK(rtpQueue.deferredPacketList.count != 0);
+    PltSleepMs(REORDER_MAX_DEFERRAL_TIME_US / 1000 + 5);
+    RtpvCheckDeferredPackets(&rtpQueue);
+    CHECK(rtpQueue.deferredPacketList.count == 0);
+    CHECK(unrecoverableFrames == 3);
+    reorderCheckFrame(1, shardPayload);
+    CHECK(rtpQueue.pendingFecBlockList.count == 0);
+    reorderEnd();
+    stopClient();
+}
+
+// PyroWave never defers: the incomplete block is delivered with holes as soon
+// as the next frame starts, also on a host that sends OOS data.
+static void runPyroWaveReorder(void) {
+    HOST h;
+    const int packetSize = 1392;
+    const size_t shardPayload = packetSize - 16;
+    static uint8_t next[64 * 1024];
+    hostInit(&h, packetSize, false, true, 20);
+    startClient(VIDEO_FORMAT_PYROWAVE, packetSize, false);
+    rtpQueue.receivedOosData = true;
+
+    size_t size = makePyroWave(frameBuffer, shardPayload, 8, 40);
+    hostSendFrame(&h, frameBuffer, size, 2, 10, 0, 6 * shardPayload - 8);
+    int firstFrameEnd = wireCount;
+    size_t nextSize = makePyroWave(next, shardPayload, 8, 30);
+    hostSendFrame(&h, next, nextSize, 2, 11, 0, 6 * shardPayload - 8);
+
+    for (int i = 0; i < firstFrameEnd - 3; i++) clientReceive(&wire[i]);
+    clientReceive(&wire[firstFrameEnd + 2]);
+    CHECK(rtpQueue.deferredPacketList.count == 0);
+    static const int lost[] = {37, 38, 39, -1};
+    EXPECT e = {frameBuffer, size, 0, 10, FRAME_TYPE_IDR, false, shardPayload, 8, 6, lost};
+    checkFrame(&e);
+    for (int i = firstFrameEnd; i < wireCount; i++) clientReceive(&wire[i]);
+    static const int none[] = {-1};
+    EXPECT e2 = {next, nextSize, 0, 11, FRAME_TYPE_IDR, false, shardPayload, 8, 6, none};
+    checkFrame(&e2);
+    for (int i = 0; i < wireCount; i++) free(wire[i].data);
+    wireCount = 0;
+    stopClient();
+}
+
 static void runCaptureTimingOptOut(void) {
     static const char describe[] =
         "v=0\r\na=x-ss-general.featureFlags:3\r\na=x-ss-video.captureTiming:1\r\n";
@@ -620,6 +852,17 @@ int main(void) {
         scenario = name;
         runPyroWave(configs[c].client, configs[c].host, configs[c].timing);
     }
+    scenario = "reordering across frames";
+    runReorder(100);
+    // The 16-bit sequence number wraps between a deferred packet and the frame it waits for
+    scenario = "reordering across frames, sequence number wrap 1";
+    runReorder(65536 - 33);
+    scenario = "reordering across frames, sequence number wrap 2";
+    runReorder(65536 - 62);
+    scenario = "reordering across frames, sequence number wrap 3";
+    runReorder(65536 - 97);
+    scenario = "PyroWave, reordering across frames";
+    runPyroWaveReorder();
     runCaptureTimingOptOut();
     if (failures) {
         fprintf(stderr, "%d canary video packet check(s) failed\n", failures);
