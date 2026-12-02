@@ -659,13 +659,13 @@ static void runReorder(uint32_t firstSequenceNumber) {
     CHECK(unrecoverableFrames == 1);
     reorderSendRest(2);
     reorderCheckFrame(2, shardPayload);
-    reorderEnd();
-
-    // Reordering within a frame marks the host as one that sends OOS data
-    reorderQueueFrame(&h, 6000, false);
-    reorderSend(0, 1);
-    reorderSendRest(0);
-    reorderCheckFrame(0, shardPayload);
+    // Late parity of a completed frame is not OOS data, but a packet of the frame
+    // that was given up is: the next frame overtook it
+    reorderSent[reorderFirst[0] + 5] = false;
+    reorderSend(0, 5);
+    CHECK(!rtpQueue.receivedOosData);
+    reorderSent[reorderFirst[1] + 2] = false;
+    reorderSend(1, 2);
     CHECK(rtpQueue.receivedOosData);
     reorderEnd();
 
