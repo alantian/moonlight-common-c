@@ -91,6 +91,8 @@ void RtpvInitializeQueue(PRTP_VIDEO_QUEUE queue);
 void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue);
 int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry);
 void RtpvCheckDeferredPackets(PRTP_VIDEO_QUEUE queue);
+int RtpvGetDeferredPacketTimeoutMs(PRTP_VIDEO_QUEUE queue);
+bool RtpvIsSkippedFrame(PRTP_VIDEO_QUEUE queue, uint32_t frameNumber);
 uint32_t RtpvGetCurrentFrameNumber(PRTP_VIDEO_QUEUE queue);
 uint64_t RtpvGetPendingFrameDeadlineUs(PRTP_VIDEO_QUEUE queue);
 // True when the pending deadline comes from the client's on-time bound and so

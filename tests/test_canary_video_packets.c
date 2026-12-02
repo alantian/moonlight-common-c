@@ -32,7 +32,8 @@ bool testHdrMode(void) { return false; }
 void testRequestIdr(void) { ++idrRequests; }
 void testSawFrame(uint32_t frameIndex) { (void)frameIndex; }
 void testFecStatus(PSS_FRAME_FEC_STATUS fecStatus) { (void)fecStatus; }
-bool testRfiEnabled(void) { return false; }
+static bool rfiEnabled;
+bool testRfiEnabled(void) { return rfiEnabled; }
 
 static int unrecoverableFrames;
 static void logMessage(const char* format, ...) {
@@ -295,9 +296,20 @@ static void hostSendFrame(HOST* h, const uint8_t* frame, size_t size, uint8_t fr
 // Client receive path (VideoStream.c VideoReceiveThreadProc)
 // ---------------------------------------------------------------------------
 static RTP_VIDEO_QUEUE rtpQueue;
+// Model the check VideoStream.c makes on the encrypted video header before decryption
+static bool encryptedPreDrop;
 
 static void clientReceive(const WIRE_PACKET* w) {
     int decryptedSize = StreamConfig.packetSize + MAX_RTP_HEADER_SIZE;
+    if (encryptedPreDrop) {
+        uint32_t frameNumber;
+        memcpy(&frameNumber, w->data + MAX_RTP_HEADER_SIZE + offsetof(NV_VIDEO_PACKET, frameIndex), sizeof(frameNumber));
+        frameNumber = LE32(frameNumber);
+        if (frameNumber && frameNumber < RtpvGetCurrentFrameNumber(&rtpQueue) &&
+                !RtpvIsSkippedFrame(&rtpQueue, frameNumber)) {
+            return;
+        }
+    }
     char* buffer = malloc(decryptedSize + sizeof(RTPV_QUEUE_ENTRY));
     int length = w->length < decryptedSize ? w->length : decryptedSize; // recvUdpSocket truncates
     memcpy(buffer, w->data, length);
@@ -632,12 +644,14 @@ static void reorderEnd(void) {
     memset(reorderSent, 0, sizeof(reorderSent));
 }
 
-static void runReorder(uint32_t firstSequenceNumber) {
+static void runReorder(uint32_t firstSequenceNumber, bool rfi, bool preDrop) {
     HOST h;
     const int packetSize = 1392;
     const size_t shardPayload = packetSize - 16;
     hostInit(&h, packetSize, false, false, 20);
     h.lowseq = firstSequenceNumber;
+    rfiEnabled = rfi;
+    encryptedPreDrop = preDrop;
     startClient(VIDEO_FORMAT_H264, packetSize, false);
     // As in a stream that has been running for a while
     rtpQueue.nextContiguousSequenceNumber = U16(firstSequenceNumber);
@@ -664,9 +678,13 @@ static void runReorder(uint32_t firstSequenceNumber) {
     reorderSent[reorderFirst[0] + 5] = false;
     reorderSend(0, 5);
     CHECK(!rtpQueue.receivedOosData);
+    CHECK(!RtpvIsSkippedFrame(&rtpQueue, 1));
+    CHECK(RtpvIsSkippedFrame(&rtpQueue, 2));
+    CHECK(!RtpvIsSkippedFrame(&rtpQueue, 3));
     reorderSent[reorderFirst[1] + 2] = false;
     reorderSend(1, 2);
     CHECK(rtpQueue.receivedOosData);
+    CHECK(framesLost == (rfi ? 1 : 0));
     reorderEnd();
 
     // A packet of the next frame overtakes the last packets of the current one
@@ -773,8 +791,25 @@ static void runReorder(uint32_t firstSequenceNumber) {
     CHECK(unrecoverableFrames == 3);
     reorderCheckFrame(1, shardPayload);
     CHECK(rtpQueue.pendingFecBlockList.count == 0);
+    CHECK(RtpvGetDeferredPacketTimeoutMs(&rtpQueue) == -1);
+    // With RFI, every lost frame was reported to the host exactly once
+    CHECK(framesLost == (rfi ? 3 : 0));
+    reorderEnd();
+
+    // The stream stops while a frame is incomplete and packets are deferred
+    reorderQueueFrame(&h, 6000, false);
+    reorderQueueFrame(&h, 6000, false);
+    reorderSend(0, 0);
+    reorderSend(1, 1); reorderSend(1, 2);
+    CHECK(rtpQueue.pendingFecBlockList.count == 1);
+    CHECK(rtpQueue.deferredPacketList.count == 2);
+    int timeoutMs = RtpvGetDeferredPacketTimeoutMs(&rtpQueue);
+    CHECK(timeoutMs > 0 && timeoutMs <= REORDER_MAX_DEFERRAL_TIME_US / 1000);
     reorderEnd();
     stopClient();
+    CHECK(rtpQueue.deferredPacketList.count == 0 && rtpQueue.deferredPacketList.head == NULL);
+    rfiEnabled = false;
+    encryptedPreDrop = false;
 }
 
 // PyroWave never defers: the incomplete block is delivered with holes as soon
@@ -853,14 +888,20 @@ int main(void) {
         runPyroWave(configs[c].client, configs[c].host, configs[c].timing);
     }
     scenario = "reordering across frames";
-    runReorder(100);
+    runReorder(100, false, false);
     // The 16-bit sequence number wraps between a deferred packet and the frame it waits for
     scenario = "reordering across frames, sequence number wrap 1";
-    runReorder(65536 - 33);
+    runReorder(65536 - 33, false, false);
     scenario = "reordering across frames, sequence number wrap 2";
-    runReorder(65536 - 62);
+    runReorder(65536 - 62, false, false);
     scenario = "reordering across frames, sequence number wrap 3";
-    runReorder(65536 - 97);
+    runReorder(65536 - 97, false, false);
+    scenario = "reordering across frames, RFI enabled";
+    runReorder(100, true, false);
+    scenario = "reordering across frames, encrypted video (stale frames dropped before decryption)";
+    runReorder(100, false, true);
+    scenario = "reordering across frames, RFI enabled, encrypted video";
+    runReorder(65536 - 62, true, true);
     scenario = "PyroWave, reordering across frames";
     runPyroWaveReorder();
     runCaptureTimingOptOut();
