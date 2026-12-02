@@ -17,6 +17,14 @@
 // RTP packets use a 90 KHz presentation timestamp clock
 #define PTS_DIVISOR 90
 
+// If the host has recently sent us out of order data, packets from the next
+// FEC block or frame can overtake the last packets of the current one. Rather
+// than immediately giving up on the current FEC block, we will hold on to up
+// to this many packets from later blocks for at most this long to give the
+// remaining packets a chance to arrive.
+#define REORDER_MAX_DEFERRED_PACKETS 64
+#define REORDER_MAX_DEFERRAL_TIME_US 25000
+
 // After the final data packet of an unprotected PyroWave block arrives, give
 // interior holes a short reorder interval before delivering the usable frame.
 #define PYROWAVE_PACKET_SILENCE_US 1000
@@ -71,6 +79,7 @@ void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue) {
     queue->pendingFrameDeadlineUs = 0;
     queue->pendingFrameDeadlinePrecise = false;
     queue->onTimeDeadlineQueried = false;
+    purgeListEntries(&queue->deferredPacketList);
 }
 
 static void insertEntryIntoList(PRTPV_QUEUE_LIST list, PRTPV_QUEUE_ENTRY entry) {
@@ -795,38 +804,30 @@ uint32_t RtpvGetCurrentFrameNumber(PRTP_VIDEO_QUEUE queue) {
     return queue->currentFrameNumber;
 }
 
-int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry) {
+static PNV_VIDEO_PACKET getNvPacket(PRTP_PACKET packet) {
+    int dataOffset = sizeof(*packet);
+    if (packet->header & FLAG_EXTENSION) {
+        dataOffset += 4; // 2 additional fields
+    }
+
+    return (PNV_VIDEO_PACKET)(((char*)packet) + dataOffset);
+}
+
+// The packet must have been validated and converted to host byte order by RtpvAddPacket().
+// If allowDeferral is false, a packet from a later FEC block or frame will cause us to give
+// up on the current one rather than being deferred.
+static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry, bool allowDeferral) {
     if (isBefore16(packet->sequenceNumber, queue->nextContiguousSequenceNumber)) {
         // Reject packets behind our current buffer window
         return RTPF_RET_REJECTED;
     }
-
-    // FLAG_EXTENSION is required for all supported versions of GFE.
-    LC_ASSERT_VT(packet->header & FLAG_EXTENSION);
 
     int dataOffset = sizeof(*packet);
     if (packet->header & FLAG_EXTENSION) {
         dataOffset += 4; // 2 additional fields
     }
 
-    if (length < dataOffset + (int)sizeof(NV_VIDEO_PACKET)) {
-        // Reject packets that are too small to fit a NV_VIDEO_PACKET header
-        return RTPF_RET_REJECTED;
-    }
-
-    PNV_VIDEO_PACKET nvPacket = (PNV_VIDEO_PACKET)(((char*)packet) + dataOffset);
-
-    nvPacket->streamPacketIndex = LE32(nvPacket->streamPacketIndex);
-    nvPacket->frameIndex = LE32(nvPacket->frameIndex);
-    nvPacket->fecInfo = LE32(nvPacket->fecInfo);
-
-    // For legacy servers, we'll fixup the reserved data so that it looks like
-    // it's a single FEC frame from a multi-FEC capable server. This allows us
-    // to make our parsing logic simpler.
-    if (!queue->multiFecCapable) {
-        nvPacket->multiFecFlags = 0x10;
-        nvPacket->multiFecBlocks = 0x00;
-    }
+    PNV_VIDEO_PACKET nvPacket = getNvPacket(packet);
 
 #ifndef LC_FUZZING
     if (isBefore32(nvPacket->frameIndex, queue->currentFrameNumber)) {
@@ -847,6 +848,29 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
     // if we can't finish a frame before receiving the next one.
     if (queue->pendingFecBlockList.count == 0 || queue->currentFrameNumber != nvPacket->frameIndex ||
             queue->multiFecCurrentBlockNumber != fecCurrentBlockNumber) {
+        // If this packet is from a later FEC block or frame than the one we're expecting and
+        // we've recently seen OOS data from this host, the rest of the current FEC block may
+        // still be on its way. Set this packet aside for now. It will be processed when the
+        // current FEC block is complete or when we've waited long enough for the rest of it.
+        //
+        // NB: We don't do this for hosts that deliver packets in order, because we would just
+        // be delaying the detection of the loss. In that case, a packet from a later FEC block
+        // means the remaining packets of the current one are not going to arrive.
+        if (allowDeferral && queue->receivedOosData &&
+                (queue->currentFrameNumber != nvPacket->frameIndex ||
+                 queue->multiFecCurrentBlockNumber != fecCurrentBlockNumber)) {
+            if (queue->deferredPacketList.count == 0) {
+                queue->deferredSinceUs = PltGetMicroseconds();
+            }
+
+            packetEntry->packet = packet;
+            packetEntry->length = length;
+            packetEntry->prev = NULL;
+            packetEntry->next = NULL;
+            insertEntryIntoList(&queue->deferredPacketList, packetEntry);
+            return RTPF_RET_QUEUED;
+        }
+
         queue->pendingFrameDeadlineUs = 0;
         queue->onTimeDeadlineQueried = false;
         if (queue->pendingFecBlockList.count != 0) {
@@ -1100,6 +1124,13 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
         // this will fail and we'll keep waiting.
         if (reconstructFrame(queue) == 0) {
             queue->pendingFrameDeadlineUs = 0;
+            // If we deferred packets while waiting for this FEC block, the rest of this
+            // block arrived after packets from a later one, so the host is still sending
+            // us OOS data.
+            if (queue->deferredPacketList.count != 0) {
+                queue->lastOosFramePresentationTimestamp = queue->pendingFecBlockList.head->presentationTimeUs;
+            }
+
             // Stage the complete FEC block for use once reassembly is complete
             stageCompleteFecBlock(queue);
 
@@ -1131,6 +1162,120 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
 
         return RTPF_RET_QUEUED;
     }
+}
+
+// Returns true if packet a belongs to an earlier FEC block than packet b
+static bool isEarlierFecBlock(PRTP_PACKET a, PRTP_PACKET b) {
+    PNV_VIDEO_PACKET nvPacketA = getNvPacket(a);
+    PNV_VIDEO_PACKET nvPacketB = getNvPacket(b);
+
+    if (nvPacketA->frameIndex != nvPacketB->frameIndex) {
+        return isBefore32(nvPacketA->frameIndex, nvPacketB->frameIndex);
+    }
+
+    return ((nvPacketA->multiFecBlocks >> 4) & 0x3) < ((nvPacketB->multiFecBlocks >> 4) & 0x3);
+}
+
+// Processes the packets that were deferred while waiting for the rest of an earlier FEC block.
+// fecBlockChanged must be true if the queue has moved on to another FEC block or frame since
+// those packets were deferred.
+static void processDeferredPackets(PRTP_VIDEO_QUEUE queue, bool fecBlockChanged) {
+    while (queue->deferredPacketList.count != 0) {
+        PRTPV_QUEUE_ENTRY entry;
+
+        if (!fecBlockChanged) {
+            if (queue->deferredPacketList.count <= REORDER_MAX_DEFERRED_PACKETS &&
+                    PltGetMicroseconds() - queue->deferredSinceUs < REORDER_MAX_DEFERRAL_TIME_US) {
+                // Keep waiting for the rest of the current FEC block
+                return;
+            }
+
+            // We've waited long enough for the current FEC block. Move on to the earliest
+            // of the deferred FEC blocks, exactly like we would have done if its packet
+            // had not been deferred.
+            PRTPV_QUEUE_ENTRY earliestEntry = queue->deferredPacketList.head;
+            for (entry = earliestEntry->next; entry != NULL; entry = entry->next) {
+                if (isEarlierFecBlock(entry->packet, earliestEntry->packet)) {
+                    earliestEntry = entry;
+                }
+            }
+
+            removeEntryFromList(&queue->deferredPacketList, earliestEntry);
+            if (addPacket(queue, earliestEntry->packet, earliestEntry->length, earliestEntry, false) == RTPF_RET_REJECTED) {
+                free(earliestEntry->packet);
+            }
+        }
+
+        // Run the deferred packets through the queue again in the order they were received.
+        // Any that are still ahead of the current FEC block will be deferred again, which
+        // restarts the deferral timer.
+        RTPV_QUEUE_LIST deferredPacketList = queue->deferredPacketList;
+        uint32_t frameNumber = queue->currentFrameNumber;
+        uint8_t fecBlockNumber = queue->multiFecCurrentBlockNumber;
+
+        memset(&queue->deferredPacketList, 0, sizeof(queue->deferredPacketList));
+
+        while (deferredPacketList.count != 0) {
+            entry = deferredPacketList.head;
+            removeEntryFromList(&deferredPacketList, entry);
+            if (addPacket(queue, entry->packet, entry->length, entry, true) == RTPF_RET_REJECTED) {
+                free(entry->packet);
+            }
+        }
+
+        // If those packets allowed us to complete another FEC block, we need to do this again
+        // because packets for the following block may have been deferred before that happened.
+        fecBlockChanged = queue->currentFrameNumber != frameNumber ||
+                          queue->multiFecCurrentBlockNumber != fecBlockNumber;
+    }
+}
+
+// This must be called periodically while no packets are being received to ensure
+// deferred packets don't wait indefinitely on an FEC block that will never complete.
+void RtpvCheckDeferredPackets(PRTP_VIDEO_QUEUE queue) {
+    processDeferredPackets(queue, false);
+}
+
+int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry) {
+    // FLAG_EXTENSION is required for all supported versions of GFE.
+    LC_ASSERT_VT(packet->header & FLAG_EXTENSION);
+
+    int dataOffset = sizeof(*packet);
+    if (packet->header & FLAG_EXTENSION) {
+        dataOffset += 4; // 2 additional fields
+    }
+
+    if (length < dataOffset + (int)sizeof(NV_VIDEO_PACKET)) {
+        // Reject packets that are too small to fit a NV_VIDEO_PACKET header
+        return RTPF_RET_REJECTED;
+    }
+
+    PNV_VIDEO_PACKET nvPacket = getNvPacket(packet);
+
+    nvPacket->streamPacketIndex = LE32(nvPacket->streamPacketIndex);
+    nvPacket->frameIndex = LE32(nvPacket->frameIndex);
+    nvPacket->fecInfo = LE32(nvPacket->fecInfo);
+
+    // For legacy servers, we'll fixup the reserved data so that it looks like
+    // it's a single FEC frame from a multi-FEC capable server. This allows us
+    // to make our parsing logic simpler.
+    if (!queue->multiFecCapable) {
+        nvPacket->multiFecFlags = 0x10;
+        nvPacket->multiFecBlocks = 0x00;
+    }
+
+    uint32_t frameNumber = queue->currentFrameNumber;
+    uint8_t fecBlockNumber = queue->multiFecCurrentBlockNumber;
+
+    int ret = addPacket(queue, packet, length, packetEntry, true);
+
+    // This is always empty unless the host is sending us OOS data
+    if (queue->deferredPacketList.count != 0) {
+        processDeferredPackets(queue, queue->currentFrameNumber != frameNumber ||
+                                      queue->multiFecCurrentBlockNumber != fecBlockNumber);
+    }
+
+    return ret;
 }
 
 void RtpvGetStats(PRTP_VIDEO_QUEUE queue, PRTP_VIDEO_STATS stats) {
