@@ -36,6 +36,8 @@ typedef struct _RTP_VIDEO_QUEUE_STATS {
 typedef struct _RTP_VIDEO_QUEUE {
     RTPV_QUEUE_LIST pendingFecBlockList;
     RTPV_QUEUE_LIST completedFecBlockList;
+    RTPV_QUEUE_LIST deferredPacketList;
+    uint64_t deferredSinceUs;
 
     uint64_t bufferFirstRecvTimeUs;
     // Only a PyroWave final block without parity whose final data packet has
@@ -75,6 +77,9 @@ typedef struct _RTP_VIDEO_QUEUE {
 
     uint64_t lastOosFramePresentationTimestamp;
     bool receivedOosData;
+    uint32_t firstSkippedFrameNumber;
+    uint32_t lastSkippedFrameNumber;
+    bool skippedFrames;
 
     RTP_VIDEO_QUEUE_STATS stats; // the above values are short-lived, this tracks stats for the life of the queue
 } RTP_VIDEO_QUEUE, *PRTP_VIDEO_QUEUE;
@@ -85,6 +90,7 @@ typedef struct _RTP_VIDEO_QUEUE {
 void RtpvInitializeQueue(PRTP_VIDEO_QUEUE queue);
 void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue);
 int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry);
+void RtpvCheckDeferredPackets(PRTP_VIDEO_QUEUE queue);
 uint32_t RtpvGetCurrentFrameNumber(PRTP_VIDEO_QUEUE queue);
 uint64_t RtpvGetPendingFrameDeadlineUs(PRTP_VIDEO_QUEUE queue);
 // True when the pending deadline comes from the client's on-time bound and so
