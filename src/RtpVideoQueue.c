@@ -27,7 +27,7 @@
 // the host) up to this much later while receivedOosData is set, which is for
 // SPECULATIVE_RFI_COOLDOWN_PERIOD_US after the last OOS packet.
 #define REORDER_MAX_DEFERRED_PACKETS 64
-#define REORDER_MAX_DEFERRAL_TIME_US 25000
+#define REORDER_MAX_DEFERRAL_TIME_US 50000
 
 // After the final data packet of an unprotected PyroWave block arrives, give
 // interior holes a short reorder interval before delivering the usable frame.
