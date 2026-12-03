@@ -1044,6 +1044,24 @@ static bool sendMessageAndDiscardReply(short ptype, unsigned int paylen, const v
     return true;
 }
 
+// ENet's packet throttle drops a share of the unreliable packets at the sender
+// whenever a reliable packet's round trip is slower than the best of the previous
+// 5 seconds plus twice the variance (1 in 32 after one such round trip, more with
+// each further one).
+// Our periodic ping feeds it 10 round trips per second, so on jittery links (Wi-Fi,
+// VPN) it regularly discards some of the input we send unreliably (touch, pen and
+// controller motion/touchpad events). Those packets are tiny, so dropping them
+// relieves no congestion, but each one lost is a visible hitch in the motion.
+//
+// Keep the throttle fully open: with no deceleration, a slow round trip can't lower
+// it. This must be done after the connection is established, because ENet validates
+// the throttle parameters echoed by the host during the handshake. It only changes
+// our local send behavior. Nothing is sent to the host.
+static void disableEnetPacketThrottle(ENetPeer* enetPeer) {
+    enetPeer->packetThrottleDeceleration = 0;
+    enetPeer->packetThrottle = enetPeer->packetThrottleLimit;
+}
+
 // This intercept function drops disconnect events to allow us to process
 // pending receives first. It works around what appears to be a bug in ENet
 // where pending disconnects can cause loss of unprocessed received data.
@@ -2063,6 +2081,9 @@ int startControlStream(void) {
         // Set the peer timeout to 10 seconds and limit backoff to 2x RTT
         enet_peer_timeout(peer, 2, 10000, 10000);
 #endif
+
+        // Don't let ENet drop our unreliable input packets
+        disableEnetPacketThrottle(peer);
     }
     else {
         // NB: Do NOT use ControlPortNumber here. 47995 is correct for these old versions.
