@@ -12,3 +12,4 @@ virtual_display.hdr=1
 sleep=0
 hardware_metrics=1
 frame_limiter=On for virtual displays (59.94 FPS)
+host_platform=

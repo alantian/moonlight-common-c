@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+<hostname>vector-vibeshine-canary</hostname>
+<HostPlatform>macos</HostPlatform>
+<appversion>7.1.431.-1</appversion>
+<GfeVersion>3.23.0.74</GfeVersion>
+<uniqueid>00000000-0000-4000-8000-00000000000a</uniqueid>
+<HttpsPort>47984</HttpsPort>
+<HardwareMetricsVersion>1</HardwareMetricsVersion>
+<PowerActionVersion>1</PowerActionVersion>
+<SleepSupported>1</SleepSupported>
+<SleepAllowed>1</SleepAllowed>
+<ExternalPort>47989</ExternalPort>
+<FrameLimiterSupported>1</FrameLimiterSupported>
+<FrameLimiterEnabled>1</FrameLimiterEnabled>
+<VirtualDisplayFrameLimiterEnabled>1</VirtualDisplayFrameLimiterEnabled>
+<FrameLimiterFpsLimitMilliHz>60000</FrameLimiterFpsLimitMilliHz>
+<VirtualDisplayCapable>true</VirtualDisplayCapable>
+<VirtualDisplayDriverReady>true</VirtualDisplayDriverReady>
+<VirtualDisplayHDRCapable>true</VirtualDisplayHDRCapable>
+<mac>02:00:00:00:00:0a</mac>
+<LocalIP>192.0.2.100</LocalIP>
+<MaxLumaPixelsHEVC>1869449984</MaxLumaPixelsHEVC>
+<ServerCodecModeSupport>2032385</ServerCodecModeSupport>
+<PairStatus>1</PairStatus>
+<currentgame>0</currentgame>
+<currentgameuuid></currentgameuuid>
+<state>SUNSHINE_SERVER_FREE</state>
+</root>

@@ -9,6 +9,9 @@ serverinfo/vibeshine-pyrowave-unpaired-http
 serverinfo/edge-pyrowave-base-bit-with-keys
 serverinfo/edge-pyrowave-444-bit-only
 serverinfo/edge-flag-spellings
+serverinfo/vibeshine-canary-host-platform
+serverinfo/edge-host-platform-spelling
+serverinfo/edge-host-platform-unrecognised
 describe/sunshine
 describe/sunshine-mpeg2-h263p
 describe/vibeshine-stable

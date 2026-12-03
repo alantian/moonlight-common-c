@@ -1,0 +1,14 @@
+# Vibeshine canary (paired HTTPS): vibeshine-stable plus <HostPlatform>macos</HostPlatform>
+# (canary c6c5acf4b, rule HP-1). Sent paired or not; master does not send it.
+paired=1
+gfe=0
+scm=2032385
+pyrowave.advertised=0
+pyrowave.calibration=0
+virtual_display.capable=1
+virtual_display.driver_ready=1
+virtual_display.hdr=1
+sleep=1
+hardware_metrics=1
+frame_limiter=On (60 FPS)
+host_platform=macos

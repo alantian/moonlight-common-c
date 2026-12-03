@@ -10,3 +10,4 @@ virtual_display.hdr=0
 sleep=0
 hardware_metrics=0
 frame_limiter=
+host_platform=
