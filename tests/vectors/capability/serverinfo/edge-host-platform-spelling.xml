@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+<hostname>vector-edge-host-platform-spelling</hostname>
+<HostPlatform> FreeBSD </HostPlatform>
+<appversion>7.1.431.-1</appversion>
+<GfeVersion>3.23.0.74</GfeVersion>
+<uniqueid>00000000-0000-4000-8000-00000000000b</uniqueid>
+<HttpsPort>47984</HttpsPort>
+<ExternalPort>47989</ExternalPort>
+<mac>02:00:00:00:00:0b</mac>
+<LocalIP>192.0.2.110</LocalIP>
+<ServerCodecModeSupport>1</ServerCodecModeSupport>
+<PairStatus>0</PairStatus>
+<currentgame>0</currentgame>
+<state>SUNSHINE_SERVER_FREE</state>
+</root>

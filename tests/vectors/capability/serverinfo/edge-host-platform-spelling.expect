@@ -1,0 +1,14 @@
+# Synthetic edge (unpaired HTTP): HostPlatform is compared case-insensitively with
+# surrounding whitespace ignored, and stored lowercase (rule HP-1).
+paired=0
+gfe=0
+scm=1
+pyrowave.advertised=0
+pyrowave.calibration=0
+virtual_display.capable=0
+virtual_display.driver_ready=0
+virtual_display.hdr=0
+sleep=0
+hardware_metrics=0
+frame_limiter=
+host_platform=freebsd

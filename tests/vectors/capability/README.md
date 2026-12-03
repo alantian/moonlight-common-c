@@ -9,7 +9,7 @@ client's own test suite reads the same files:
 | moonlight-common-c | `tests/test_capability_vectors.c` (ctest, `BUILD_ABI_REGRESSION_TESTS=ON`) | `describe/` |
 | moonlight-qt | `app/backend/capabilityselftest.cpp`, run by the `MOONLIGHT_QML_SELFTEST=1` self-test | `serverinfo/`, `apps/` |
 | moonlight-android | `app/src/test/.../CapabilityVectorsTest.java` (`testNonRootDebugUnitTest`) | `serverinfo/`, `apps/` |
-| moonlight-ios | none yet (no unit-test target) | — |
+| moonlight-ios | `MoonlightTests/CapabilityVectorsTests.m` (XCTest, iOS and tvOS) | `serverinfo/`, `apps/` |
 
 All data is synthetic: documentation addresses (192.0.2.0/24), locally administered MACs and
 placeholder unique ids. Never add a capture from a real host.
@@ -50,6 +50,7 @@ agree.
 | `sleep` | the host may be put to sleep by this client (SL-1) |
 | `hardware_metrics` | poll `/api/hardware-metrics` (HM-1) |
 | `frame_limiter` | the host frame-limiter text, empty when not supported (FL-1) |
+| `host_platform` | the host OS from `HostPlatform`: `windows`, `linux`, `macos` or `freebsd`, empty when absent or unrecognised (HP-1) |
 
 ### describe keys
 
