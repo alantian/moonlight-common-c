@@ -3,10 +3,9 @@
 static int stage = STAGE_NONE;
 static ConnListenerConnectionTerminated originalTerminationCallback;
 static atomic_bool alreadyTerminated;
-static PLT_THREAD terminationCallbackThread;
-static int terminationCallbackErrorCode;
 
 // Common globals
+LiLogMessage LogMessageCb;
 char* RemoteAddrString;
 struct sockaddr_storage RemoteAddr;
 struct sockaddr_storage LocalAddr;
@@ -60,6 +59,9 @@ static const char* stageNames[STAGE_MAX] = {
 
 // Get the name of the current stage based on its number
 const char* LiGetStageName(int stage) {
+    if (stage < 0 || stage >= STAGE_MAX) {
+        return "unknown";
+    }
     return stageNames[stage];
 }
 
@@ -148,10 +150,19 @@ void LiStopConnection(void) {
     }
 }
 
+typedef struct _TERMINATION_CALLBACK_CONTEXT {
+    ConnListenerConnectionTerminated callback;
+    int errorCode;
+} TERMINATION_CALLBACK_CONTEXT, *PTERMINATION_CALLBACK_CONTEXT;
+
 static void terminationCallbackThreadFunc(void* context)
 {
+    PTERMINATION_CALLBACK_CONTEXT ctx = (PTERMINATION_CALLBACK_CONTEXT)context;
+
     // Invoke the client's termination callback
-    originalTerminationCallback(terminationCallbackErrorCode);
+    ctx->callback(ctx->errorCode);
+
+    free(ctx);
 }
 
 // This shim callback runs the client's connectionTerminated() callback on a
@@ -163,6 +174,8 @@ static void terminationCallbackThreadFunc(void* context)
 static void ClInternalConnectionTerminated(int errorCode)
 {
     int err;
+    PTERMINATION_CALLBACK_CONTEXT ctx;
+    PLT_THREAD terminationCallbackThread;
 
     // Ensure only one thread triggers connection termination
     if (atomic_exchange_explicit(&alreadyTerminated, true, memory_order_acq_rel)) {
@@ -174,14 +187,24 @@ static void ClInternalConnectionTerminated(int errorCode)
         return;
     }
 
-    terminationCallbackErrorCode = errorCode;
+    ctx = (PTERMINATION_CALLBACK_CONTEXT)malloc(sizeof(*ctx));
+    if (ctx == NULL) {
+        Limelog("Failed to allocate termination callback context\n");
+        LC_ASSERT(ctx != NULL);
+        return;
+    }
+
+    ctx->callback = originalTerminationCallback;
+    ctx->errorCode = errorCode;
 
     // Invoke the termination callback on a separate thread
-    err = PltCreateThread("AsyncTerm", terminationCallbackThreadFunc, NULL, &terminationCallbackThread);
+    err = PltCreateThread("AsyncTerm", terminationCallbackThreadFunc, ctx, &terminationCallbackThread);
     if (err != 0) {
         // Nothing we can safely do here, so we'll just assert on debug builds
         Limelog("Failed to create termination thread: %d\n", err);
         LC_ASSERT(err == 0);
+        free(ctx);
+        return;
     }
 
     // Detach the thread since we never wait on it
@@ -255,6 +278,12 @@ static int LiStartConnectionInternal(PSERVER_INFORMATION serverInfo, PSTREAM_CON
         goto Cleanup;
     }
 
+    if (!APP_VERSION_AT_LEAST(7, 1, 431)) {
+        Limelog("Unsupported server version: %s\n", serverInfo->serverInfoAppVersion);
+        err = -1;
+        goto Cleanup;
+    }
+
     // Replace missing callbacks with placeholders
     fixupMissingCallbacks(&drCallbacks, &arCallbacks, &clCallbacks);
     memcpy(&VideoCallbacks, drCallbacks, sizeof(VideoCallbacks));
@@ -267,8 +296,6 @@ static int LiStartConnectionInternal(PSERVER_INFORMATION serverInfo, PSTREAM_CON
 
     // Hook the termination callback so we can avoid issuing a termination callback
     // after LiStopConnection() is called.
-    //
-    // Initialize ListenerCallbacks before anything that could call Limelog().
     originalTerminationCallback = clCallbacks->connectionTerminated;
     memcpy(&ListenerCallbacks, clCallbacks, sizeof(ListenerCallbacks));
     ListenerCallbacks.connectionTerminated = ClInternalConnectionTerminated;
@@ -306,15 +333,15 @@ static int LiStartConnectionInternal(PSERVER_INFORMATION serverInfo, PSTREAM_CON
         goto Cleanup;
     }
 
-    // FEC only works in 16 byte chunks, so we must round down
-    // the given packet size to the nearest multiple of 16.
-    StreamConfig.packetSize -= StreamConfig.packetSize % 16;
-
-    if (StreamConfig.packetSize == 0) {
-        Limelog("Invalid packet size specified\n");
+    if (StreamConfig.packetSize < MIN_VIDEO_PACKET_SIZE) {
+        Limelog("Invalid packet size specified: %d\n", StreamConfig.packetSize);
         err = -1;
         goto Cleanup;
     }
+
+    // FEC only works in 16 byte chunks, so we must round down
+    // the given packet size to the nearest multiple of 16.
+    StreamConfig.packetSize -= StreamConfig.packetSize % 16;
 
     // Height must not be odd or NVENC will fail to initialize
     if (StreamConfig.height & 0x1) {
@@ -377,9 +404,8 @@ static int LiStartConnectionInternal(PSERVER_INFORMATION serverInfo, PSTREAM_CON
         // We use TCP 47984 and 47989 first here because we know those should always be listening
         // on hosts using the standard ports.
         //
-        // TCP 48010 is a last resort because:
-        // a) it's not always listening and there's a race between listen() on the host and our connect()
-        // b) it's not used at all by certain host versions which perform RTSP over ENet
+        // TCP 48010 is a last resort because it's not always listening and there's
+        // a race between listen() on the host and our connect().
         err = resolveHostName(serverInfo->address, AF_UNSPEC, 47984, &RemoteAddr, &AddrLen);
         if (err != 0) {
             err = resolveHostName(serverInfo->address, AF_UNSPEC, 47989, &RemoteAddr, &AddrLen);
