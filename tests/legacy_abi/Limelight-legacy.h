@@ -1,4 +1,5 @@
-// Minimal public callback declaration frozen from moonlight-common-c 9348def91b5bbe9f21ba5af4aa11fcadc85b5875.
+// Minimal public callback declaration frozen from moonlight-common-c 9348def91b5bbe9f21ba5af4aa11fcadc85b5875,
+// re-frozen without logMessage after upstream ec96ea0 moved it to LiSetLoggingCallback().
 #pragma once
 
 #include <stdbool.h>
@@ -13,7 +14,6 @@ typedef void (*ConnListenerStageComplete)(int stage);
 typedef void (*ConnListenerStageFailed)(int stage, int errorCode);
 typedef void (*ConnListenerConnectionStarted)(void);
 typedef void (*ConnListenerConnectionTerminated)(int errorCode);
-typedef void (*ConnListenerLogMessage)(const char* format, ...);
 typedef void (*ConnListenerRumble)(unsigned short controllerNumber, unsigned short lowFreqMotor,
     unsigned short highFreqMotor);
 typedef void (*ConnListenerConnectionStatusUpdate)(int connectionStatus);
@@ -34,7 +34,6 @@ typedef struct _CONNECTION_LISTENER_CALLBACKS {
     ConnListenerStageFailed stageFailed;
     ConnListenerConnectionStarted connectionStarted;
     ConnListenerConnectionTerminated connectionTerminated;
-    ConnListenerLogMessage logMessage;
     ConnListenerRumble rumble;
     ConnListenerConnectionStatusUpdate connectionStatusUpdate;
     ConnListenerSetHdrMode setHdrMode;

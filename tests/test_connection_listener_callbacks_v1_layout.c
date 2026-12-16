@@ -7,7 +7,6 @@
 #define ConnListenerStageFailed LegacyConnListenerStageFailed
 #define ConnListenerConnectionStarted LegacyConnListenerConnectionStarted
 #define ConnListenerConnectionTerminated LegacyConnListenerConnectionTerminated
-#define ConnListenerLogMessage LegacyConnListenerLogMessage
 #define ConnListenerRumble LegacyConnListenerRumble
 #define ConnListenerConnectionStatusUpdate LegacyConnListenerConnectionStatusUpdate
 #define ConnListenerSetHdrMode LegacyConnListenerSetHdrMode
@@ -26,7 +25,6 @@
 #undef ConnListenerStageFailed
 #undef ConnListenerConnectionStarted
 #undef ConnListenerConnectionTerminated
-#undef ConnListenerLogMessage
 #undef ConnListenerRumble
 #undef ConnListenerConnectionStatusUpdate
 #undef ConnListenerSetHdrMode
@@ -52,7 +50,6 @@ ASSERT_CALLBACK_OFFSET(stageComplete);
 ASSERT_CALLBACK_OFFSET(stageFailed);
 ASSERT_CALLBACK_OFFSET(connectionStarted);
 ASSERT_CALLBACK_OFFSET(connectionTerminated);
-ASSERT_CALLBACK_OFFSET(logMessage);
 ASSERT_CALLBACK_OFFSET(rumble);
 ASSERT_CALLBACK_OFFSET(connectionStatusUpdate);
 ASSERT_CALLBACK_OFFSET(setHdrMode);

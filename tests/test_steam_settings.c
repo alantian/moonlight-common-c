@@ -7,7 +7,7 @@
 static void send_settings(unsigned controller, unsigned command, unsigned count, unsigned first_id) {
     unsigned char bytes[WIRE] = {0};
     PNVCTL_ENET_PACKET_HEADER_V1 hdr = (PNVCTL_ENET_PACKET_HEADER_V1)bytes;
-    hdr->type = packetTypes[IDX_STEAM_SETTINGS];
+    hdr->type = PTYPE_STEAM_SETTINGS;
     bytes[2] = (unsigned char)controller;
     bytes[4] = (unsigned char)command;
     bytes[5] = (unsigned char)count;
@@ -36,8 +36,7 @@ int main(void) {
     } packet = {0};
     // A union's {0} initializer only covers its first member; the rest is unspecified.
     memset(&packet, 0, sizeof(packet));
-    packetTypes = (short*)packetTypesGen7Enc;
-    packet.header.type = packetTypes[IDX_STEAM_SETTINGS];
+    packet.header.type = PTYPE_STEAM_SETTINGS;
     packet.bytes[2] = 7;
     int failures = 0;
     if (LbqInitializeLinkedBlockingQueue(&asyncCallbackQueue, 256) != 0) return 2;
@@ -82,7 +81,7 @@ int main(void) {
                 if (received && expected) {
                     PQUEUED_ASYNC_CALLBACK cb = value;
                     ++admitted;
-                    if (cb->typeIndex != IDX_STEAM_SETTINGS || cb->data.steamSettings.controllerNumber != 7 ||
+                    if (cb->packetType != PTYPE_STEAM_SETTINGS || cb->data.steamSettings.controllerNumber != 7 ||
                         cb->data.steamSettings.command != command || cb->data.steamSettings.count != count ||
                         cb->data.steamSettings.triples[0] != 48 || cb->data.steamSettings.triples[1] != 0x18) failures++;
                     if (isCallbackState(cb)) failures++;  // never coalesced
@@ -100,7 +99,7 @@ int main(void) {
     {
         PQUEUED_ASYNC_CALLBACK rumble = calloc(1, sizeof(*rumble));
         if (rumble == NULL) return 2;
-        rumble->typeIndex = IDX_RUMBLE_DATA; rumble->data.rumble.controllerNumber = 3;
+        rumble->packetType = PTYPE_RUMBLE_DATA; rumble->data.rumble.controllerNumber = 3;
         void* old = NULL;
         if (LbqOfferQueueItemPriority(&asyncCallbackQueue, rumble, &rumble->entry, sameCallbackState, isCallbackState, 32, &old) != LBQ_SUCCESS) { free(rumble); ++failures; }
         free(old);
@@ -112,7 +111,7 @@ int main(void) {
         void* value = NULL;
         while (LbqPollQueueElement(&asyncCallbackQueue, &value) == LBQ_SUCCESS) {
             PQUEUED_ASYNC_CALLBACK cb = value;
-            if (n < 8) order[n] = cb->typeIndex == IDX_STEAM_SETTINGS ? (cb->data.steamSettings.command == STEAM_SETTINGS_LOAD_DEFAULTS ? 100 : cb->data.steamSettings.triples[0]) : -1;
+            if (n < 8) order[n] = cb->packetType == PTYPE_STEAM_SETTINGS ? (cb->data.steamSettings.command == STEAM_SETTINGS_LOAD_DEFAULTS ? 100 : cb->data.steamSettings.triples[0]) : -1;
             ++n; free(value);
         }
         bool ordered = n == 5 && order[0] == -1 && order[1] == 0 && order[2] == 9 && order[3] == 18 && order[4] == 100;
@@ -125,7 +124,7 @@ int main(void) {
     {
         unsigned char bytes[sizeof(NVCTL_ENET_PACKET_HEADER_V1) + 3 + STEAM_HAPTIC_REPORT_MAX] = {0};
         PNVCTL_ENET_PACKET_HEADER_V1 hdr = (PNVCTL_ENET_PACKET_HEADER_V1)bytes;
-        hdr->type = packetTypes[IDX_STEAM_HAPTIC];
+        hdr->type = PTYPE_STEAM_HAPTIC;
         bytes[2] = 1; bytes[4] = 8; bytes[5] = 0x81; bytes[6] = 0;
         queueAsyncCallback(hdr, sizeof(bytes));
         for (unsigned i = 0; i < 1000; ++i) send_settings(1, STEAM_SETTINGS_SET_VALUES, 1, i & 0x7F);
@@ -134,7 +133,7 @@ int main(void) {
         while (LbqPollQueueElement(&asyncCallbackQueue, &value) == LBQ_SUCCESS) {
             PQUEUED_ASYNC_CALLBACK cb = value;
             ++total; if (isCallbackState(value)) ++states;
-            if (cb->typeIndex == IDX_STEAM_SETTINGS) { ++settings; lastId = cb->data.steamSettings.triples[0]; }
+            if (cb->packetType == PTYPE_STEAM_SETTINGS) { ++settings; lastId = cb->data.steamSettings.triples[0]; }
             free(value);
         }
         bool bounded = states == 1 && settings == STEAM_SETTINGS_QUEUE_LIMIT && total == STEAM_SETTINGS_QUEUE_LIMIT + 1 && lastId == (999 & 0x7F);
@@ -148,7 +147,7 @@ int main(void) {
         send_settings(2, STEAM_SETTINGS_SET_VALUES, 3, 20);
         unsigned char bytes[sizeof(NVCTL_ENET_PACKET_HEADER_V1) + 3 + STEAM_HAPTIC_REPORT_MAX] = {0};
         PNVCTL_ENET_PACKET_HEADER_V1 hdr = (PNVCTL_ENET_PACKET_HEADER_V1)bytes;
-        hdr->type = packetTypes[IDX_STEAM_HAPTIC];
+        hdr->type = PTYPE_STEAM_HAPTIC;
         // 81 <side> 90 01 00 00 01 00: Steam's 400 us slide pulse, an event the queue may evict.
         bytes[2] = 2; bytes[4] = 8; bytes[5] = 0x81; bytes[6] = 1; bytes[7] = 0x90; bytes[8] = 0x01; bytes[11] = 0x01;
         for (unsigned i = 0; i < 40; ++i) queueAsyncCallback(hdr, sizeof(bytes));
@@ -156,8 +155,8 @@ int main(void) {
         void* value = NULL;
         while (LbqPollQueueElement(&asyncCallbackQueue, &value) == LBQ_SUCCESS) {
             PQUEUED_ASYNC_CALLBACK cb = value;
-            if (cb->typeIndex == IDX_STEAM_SETTINGS) { ++settings; settingsAt = n; count = cb->data.steamSettings.count; }
-            else if (cb->typeIndex == IDX_STEAM_HAPTIC) ++haptics;
+            if (cb->packetType == PTYPE_STEAM_SETTINGS) { ++settings; settingsAt = n; count = cb->data.steamSettings.count; }
+            else if (cb->packetType == PTYPE_STEAM_HAPTIC) ++haptics;
             ++n; free(value);
         }
         bool kept = settings == 1 && settingsAt == 0 && count == 3 && haptics == 32 && n == 33;
@@ -173,14 +172,14 @@ int main(void) {
         send_settings(2, STEAM_SETTINGS_SET_VALUES, 2, 18);
         unsigned char bytes[sizeof(NVCTL_ENET_PACKET_HEADER_V1) + 3 + STEAM_HAPTIC_REPORT_MAX] = {0};
         PNVCTL_ENET_PACKET_HEADER_V1 hdr = (PNVCTL_ENET_PACKET_HEADER_V1)bytes;
-        hdr->type = packetTypes[IDX_STEAM_HAPTIC];
+        hdr->type = PTYPE_STEAM_HAPTIC;
         bytes[2] = 2; bytes[4] = 8; bytes[5] = 0x81; bytes[6] = 0; bytes[7] = 0x90; bytes[8] = 0x01; bytes[11] = 0x01;
         for (unsigned i = 0; i < 40; ++i) queueAsyncCallback(hdr, sizeof(bytes));
         int order[3] = {-1, -1, -1}, chunks = 0, haptics = 0;
         void* value = NULL;
         while (LbqPollQueueElement(&asyncCallbackQueue, &value) == LBQ_SUCCESS) {
             PQUEUED_ASYNC_CALLBACK cb = value;
-            if (cb->typeIndex == IDX_STEAM_SETTINGS) { if (chunks < 3) order[chunks] = cb->data.steamSettings.triples[0]; ++chunks; }
+            if (cb->packetType == PTYPE_STEAM_SETTINGS) { if (chunks < 3) order[chunks] = cb->data.steamSettings.triples[0]; ++chunks; }
             else ++haptics;
             free(value);
         }
@@ -198,17 +197,17 @@ int main(void) {
                 PQUEUED_ASYNC_CALLBACK cb = calloc(1, sizeof(*cb));
                 if (cb == NULL) return 2;
                 if (kind < 7) {
-                    cb->typeIndex = IDX_STEAM_HAPTIC;
+                    cb->packetType = PTYPE_STEAM_HAPTIC;
                     cb->data.steamHaptic.controllerNumber = id;
                     cb->data.steamHaptic.length = 12;
                     cb->data.steamHaptic.report[0] = kind == 0 ? 0x80 : kind < 4 ? 0x81 : 0x82;
                     cb->data.steamHaptic.report[1] = kind == 0 ? 0 : (kind - 1) % 3;
                 }
-                else if (kind == 7) { cb->typeIndex = IDX_RUMBLE_DATA; cb->data.rumble.controllerNumber = id; }
-                else if (kind == 8) { cb->typeIndex = IDX_RUMBLE_TRIGGER_DATA; cb->data.rumbleTriggers.controllerNumber = id; }
-                else if (kind == 9) { cb->typeIndex = IDX_SET_RGB_LED; cb->data.setControllerLed.controllerNumber = id; }
-                else if (kind < 12) { cb->typeIndex = IDX_SET_MOTION_EVENT; cb->data.setMotionEventState.controllerNumber = id; cb->data.setMotionEventState.motionType = kind - 9; }
-                else { cb->typeIndex = IDX_DS_ADAPTIVE_TRIGGERS; cb->data.dsAdaptiveTrigger.controllerNumber = id; cb->data.dsAdaptiveTrigger.eventFlags = 4 * (kind - 11); }
+                else if (kind == 7) { cb->packetType = PTYPE_RUMBLE_DATA; cb->data.rumble.controllerNumber = id; }
+                else if (kind == 8) { cb->packetType = PTYPE_RUMBLE_TRIGGER_DATA; cb->data.rumbleTriggers.controllerNumber = id; }
+                else if (kind == 9) { cb->packetType = PTYPE_SET_RGB_LED; cb->data.setControllerLed.controllerNumber = id; }
+                else if (kind < 12) { cb->packetType = PTYPE_SET_MOTION_EVENT; cb->data.setMotionEventState.controllerNumber = id; cb->data.setMotionEventState.motionType = kind - 9; }
+                else { cb->packetType = PTYPE_DS_ADAPTIVE_TRIGGERS; cb->data.dsAdaptiveTrigger.controllerNumber = id; cb->data.dsAdaptiveTrigger.eventFlags = 4 * (kind - 11); }
                 void* old = NULL;
                 if (LbqOfferQueueItemClassed(&asyncCallbackQueue, cb, &cb->entry, sameCallbackState, isCallbackState, 32,
                         isSettingsCallback, STEAM_SETTINGS_QUEUE_LIMIT, &old) != LBQ_SUCCESS) { free(cb); ++failures; }
@@ -217,7 +216,7 @@ int main(void) {
         }
         PQUEUED_ASYNC_CALLBACK hdrState = calloc(1, sizeof(*hdrState));
         if (hdrState == NULL) return 2;
-        hdrState->typeIndex = IDX_HDR_INFO;
+        hdrState->packetType = PTYPE_HDR_INFO;
         void* old = NULL;
         if (LbqOfferQueueItemClassed(&asyncCallbackQueue, hdrState, &hdrState->entry, sameCallbackState, isCallbackState, 32,
                 isSettingsCallback, STEAM_SETTINGS_QUEUE_LIMIT, &old) != LBQ_SUCCESS) { free(hdrState); ++failures; }
@@ -229,7 +228,7 @@ int main(void) {
 
         unsigned char bytes[sizeof(NVCTL_ENET_PACKET_HEADER_V1) + 3 + STEAM_HAPTIC_REPORT_MAX] = {0};
         PNVCTL_ENET_PACKET_HEADER_V1 hdr = (PNVCTL_ENET_PACKET_HEADER_V1)bytes;
-        hdr->type = packetTypes[IDX_STEAM_HAPTIC];
+        hdr->type = PTYPE_STEAM_HAPTIC;
         bytes[2] = 2; bytes[4] = 8; bytes[5] = 0x81; bytes[7] = 0x90; bytes[8] = 0x01; bytes[11] = 0x01;
         queueAsyncCallback(hdr, sizeof(bytes));
         int states = 0, settings = 0, pulses = 0;

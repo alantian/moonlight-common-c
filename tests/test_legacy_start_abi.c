@@ -9,7 +9,6 @@
 #define ConnListenerStageFailed LegacyConnListenerStageFailed
 #define ConnListenerConnectionStarted LegacyConnListenerConnectionStarted
 #define ConnListenerConnectionTerminated LegacyConnListenerConnectionTerminated
-#define ConnListenerLogMessage LegacyConnListenerLogMessage
 #define ConnListenerRumble LegacyConnListenerRumble
 #define ConnListenerConnectionStatusUpdate LegacyConnListenerConnectionStatusUpdate
 #define ConnListenerSetHdrMode LegacyConnListenerSetHdrMode
@@ -28,7 +27,6 @@
 #undef ConnListenerStageFailed
 #undef ConnListenerConnectionStarted
 #undef ConnListenerConnectionTerminated
-#undef ConnListenerLogMessage
 #undef ConnListenerRumble
 #undef ConnListenerConnectionStatusUpdate
 #undef ConnListenerSetHdrMode

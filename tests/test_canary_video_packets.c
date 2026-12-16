@@ -346,7 +346,7 @@ static void startClient(int videoFormat, int clientPacketSize, bool captureTimin
     AppVersionQuad[0] = 7; AppVersionQuad[1] = 1; AppVersionQuad[2] = 431; AppVersionQuad[3] = -1;
     memset(&VideoCallbacks, 0, sizeof(VideoCallbacks));
     memset(&ListenerCallbacks, 0, sizeof(ListenerCallbacks));
-    ListenerCallbacks.logMessage = logMessage;
+    LiSetLoggingCallback(logMessage);
     framesLost = idrRequests = 0;
     RtpvInitializeQueue(&rtpQueue);
     initializeVideoDepacketizer(clientPacketSize);
