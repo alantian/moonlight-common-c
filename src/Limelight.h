@@ -1216,9 +1216,11 @@ typedef uint64_t (*LiVideoReassemblyDeadlineCallback)(uint32_t rtpTimestamp);
 void LiSetVideoReassemblyDeadlineCallback(LiVideoReassemblyDeadlineCallback callback);
 
 // PyroWave only, with a reassembly deadline callback installed. A frame with at
-// least minReceivedPercent of its data packets in when its on-time deadline
-// (see LiVideoReassemblyDeadlineCallback) expires gets up to graceUs more, once,
-// to complete before it is delivered with holes. A nearly complete frame often
+// least minReceivedPercent of its data packets in when its precise reassembly
+// deadline first expires (its on-time deadline, see
+// LiVideoReassemblyDeadlineCallback, or the short packet silence that follows
+// it once that has passed) gets up to graceUs more, once, to complete before it
+// is delivered with holes. A nearly complete frame often
 // needs only its last packet or two, and cutting it then loses detail for
 // nothing. Defaults to 200 us at 97%; graceUs 0 turns it off. Safe to call
 // from any thread.

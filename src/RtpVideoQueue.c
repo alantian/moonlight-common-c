@@ -802,7 +802,8 @@ bool RtpvExpirePendingFrame(PRTP_VIDEO_QUEUE queue, uint64_t nowUs) {
     if (queue->pendingFrameDeadlineUs == 0 || nowUs < queue->pendingFrameDeadlineUs) {
         return false;
     }
-    // A frame nearly complete at its on-time deadline gets a little longer, once.
+    // A frame nearly complete at its first precise deadline (the on-time deadline,
+    // or the late silence after it) gets a little longer, once.
     // The receive thread waits for the deadline as it now stands. Packets that
     // arrive meanwhile re-arm the usual late silence, and the frame is not graced again.
     if (queue->pendingFrameDeadlinePrecise && !queue->partialGraced) {
