@@ -252,11 +252,30 @@ static uint32_t getUtf8CodePointLength(const char* utf8Text, uint32_t offset) {
 }
 
 // Input thread proc
+// Returns true if a controller packet is waiting in the queue. Since the queue is
+// FIFO, such a packet sits behind the packet the input thread is processing now.
+static bool isControllerPacketQueued(void) {
+    bool queued = false;
+
+    PltLockMutex(&batchedInputMutex);
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (currentQueuedControllerPacket[i] != NULL) {
+            queued = true;
+            break;
+        }
+    }
+    PltUnlockMutex(&batchedInputMutex);
+
+    return queued;
+}
+
 static void inputSendThreadProc(void* context) {
     SOCK_RET err;
     PPACKET_HOLDER holder;
     uint64_t lastMousePacketTime = 0;
     uint64_t lastPenPacketTime = 0;
+
+    PltSetCurrentThreadLatencySensitive("InputSend");
 
     while (!PltIsThreadInterrupted(&inputSendThread)) {
         err = LbqWaitForQueueElement(&packetQueue, (void**)&holder);
@@ -288,8 +307,9 @@ static void inputSendThreadProc(void* context) {
         else if (holder->packet.header.magic == LE32(MOUSE_MOVE_REL_MAGIC)) {
             uint64_t now = PltGetMillis();
 
-            // Delay for batching if required
-            if (now < lastMousePacketTime + MOUSE_BATCHING_INTERVAL_MS) {
+            // Delay for batching if required, unless a controller packet is waiting
+            // behind this one. Gamepad input shouldn't be held up to batch mouse motion.
+            if (now < lastMousePacketTime + MOUSE_BATCHING_INTERVAL_MS && !isControllerPacketQueued()) {
                 flushInputOnControlStream();
                 PltSleepMs((uint32_t)(lastMousePacketTime + MOUSE_BATCHING_INTERVAL_MS - now));
                 now = PltGetMillis();
@@ -358,8 +378,9 @@ static void inputSendThreadProc(void* context) {
         else if (holder->packet.header.magic == LE32(MOUSE_MOVE_ABS_MAGIC)) {
             uint64_t now = PltGetMillis();
 
-            // Delay for batching if required
-            if (now < lastMousePacketTime + MOUSE_BATCHING_INTERVAL_MS) {
+            // Delay for batching if required, unless a controller packet is waiting
+            // behind this one. Gamepad input shouldn't be held up to batch mouse motion.
+            if (now < lastMousePacketTime + MOUSE_BATCHING_INTERVAL_MS && !isControllerPacketQueued()) {
                 flushInputOnControlStream();
                 PltSleepMs((uint32_t)(lastMousePacketTime + MOUSE_BATCHING_INTERVAL_MS - now));
                 now = PltGetMillis();
@@ -379,8 +400,9 @@ static void inputSendThreadProc(void* context) {
         else if (holder->packet.header.magic == LE32(SS_PEN_MAGIC) && TOUCH_EVENT_IS_BATCHABLE(holder->packet.pen.eventType)) {
             uint64_t now = PltGetMillis();
 
-            // Delay for batching if required
-            if (now < lastPenPacketTime + PEN_BATCHING_INTERVAL_MS) {
+            // Delay for batching if required, unless a controller packet is waiting
+            // behind this one. Gamepad input shouldn't be held up to batch pen motion.
+            if (now < lastPenPacketTime + PEN_BATCHING_INTERVAL_MS && !isControllerPacketQueued()) {
                 flushInputOnControlStream();
                 PltSleepMs((uint32_t)(lastPenPacketTime + PEN_BATCHING_INTERVAL_MS - now));
                 now = PltGetMillis();

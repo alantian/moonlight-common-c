@@ -73,5 +73,9 @@ void PltSignalConditionVariable(PLT_COND* cond);
 void PltBroadcastConditionVariable(PLT_COND* cond);
 void PltWaitForConditionVariable(PLT_COND* cond, PLT_MUTEX* mutex);
 
+// Raises the scheduling priority of the calling thread for threads that wake up
+// often and must not be delayed (input and control streams). No-op where unsupported.
+void PltSetCurrentThreadLatencySensitive(const char* name);
+
 void PltSleepMs(uint32_t ms);
 void PltSleepMsInterruptible(PLT_THREAD* thread, uint32_t ms);

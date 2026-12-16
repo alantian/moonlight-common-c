@@ -4,6 +4,9 @@
 #include <pthread.h>
 #include <psp2/kernel/processmgr.h>
 #endif
+#if defined(LC_DARWIN)
+#include <pthread/qos.h>
+#endif
 
 #ifndef HAVE_CLOCK_GETTIME
 #ifdef CLOCK_MONOTONIC
@@ -109,6 +112,19 @@ void* ThreadProc(void* context) {
     return;
 #else
     return NULL;
+#endif
+}
+
+void PltSetCurrentThreadLatencySensitive(const char* name) {
+#if defined(LC_DARWIN)
+    // Threads default to QOS_CLASS_DEFAULT, so their wakeups can be delayed behind
+    // other work in the app. Run latency-sensitive threads at user-interactive QoS.
+    int err = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    if (err != 0) {
+        Limelog("%s: pthread_set_qos_class_self_np() failed: %d\n", name, err);
+    }
+#else
+    (void)name;
 #endif
 }
 
