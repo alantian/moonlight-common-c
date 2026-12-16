@@ -270,6 +270,8 @@ static void inputSendThreadProc(void* context) {
     uint64_t lastMousePacketTime = 0;
     uint64_t lastPenPacketTime = 0;
 
+    PltSetCurrentThreadLatencySensitive("InputSend");
+
     while (!PltIsThreadInterrupted(&inputSendThread)) {
         err = LbqWaitForQueueElement(&packetQueue, (void**)&holder);
         if (err != LBQ_SUCCESS) {
