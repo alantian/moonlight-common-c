@@ -13,6 +13,7 @@ used by [alantian/moonlight-qt](https://github.com/alantian/moonlight-qt) and
 - PyroWave moved off upstream's MPEG-2/H.263+ wire values and negotiated only when the host's RTSP DESCRIBE advertises it
 - PyroWave host bitstream ids accepted by family (`LiIsPyroWaveBitstreamCompatible()`: 186f0393 and later upstream v1 commits) instead of one exact id, so client and host codec pins can move independently within v1
 - Opt-in AC-3 / E-AC-3 audio negotiation (`STREAM_CONFIGURATION.supportedAudioCodecs`)
+- Opt-in high-quality Dolby audio (`AUDIO_CODEC_FLAG_DOLBY_HIGH_QUALITY`: requests Vibeshine's high AC-3/E-AC-3 bitrate via `x-nv-audio.surround.AudioQuality`; host-confirmed tier via `LiGetNegotiatedAudioQuality()`) — for Vibeshine ([Nonary/vibeshine](https://github.com/Nonary/vibeshine)@d6c7144)
 - FEC recovery for hosts that cap the packet size; capture-timing tests built from Vibeshine's packetizer; `MOONLIGHT_CAPTURE_TIMING=0` opt-out
 - Touch, pen and controller motion/touchpad packets are no longer dropped by ENet's packet throttle on links with jitter (Wi-Fi, VPN) — from [jlobue10/moonlight-common-c](https://github.com/jlobue10/moonlight-common-c)@bad7f99, kept upstream-ready on `upstream-fix/enet-input-throttle`
 
