@@ -119,6 +119,9 @@ static uint64_t firstFrameTimeMs;
 static atomic_uint lastEnetRtt;
 static atomic_uint lastEnetRttVariance;
 
+// Low 32 bits of PltGetMillis() at the last input packet sent on the control stream
+static atomic_uint lastInputSendTimeMs;
+
 static LINKED_BLOCKING_QUEUE referenceFrameControlQueue;
 static LINKED_BLOCKING_QUEUE frameFecStatusQueue;
 static LINKED_BLOCKING_QUEUE asyncCallbackQueue;
@@ -166,6 +169,7 @@ int initializeControlStream(void) {
 
     atomic_store_explicit(&lastEnetRtt, 0, memory_order_relaxed);
     atomic_store_explicit(&lastEnetRttVariance, 0, memory_order_relaxed);
+    atomic_store_explicit(&lastInputSendTimeMs, (uint32_t)PltGetMillis() - 50, memory_order_relaxed);
 
     atomic_store_explicit(&lastSeenFrame, 0, memory_order_relaxed);
     atomic_store_explicit(&disconnectPending, false, memory_order_relaxed);
@@ -974,6 +978,7 @@ static void controlReceiveThreadFunc(void* context) {
     while (!PltIsThreadInterrupted(&controlReceiveThread)) {
         ENetEvent event;
         enet_uint32 waitTimeMs;
+        bool noReliableDataInFlight = false;
 
         PltLockMutex(&enetMutex);
 
@@ -986,6 +991,7 @@ static void controlReceiveThreadFunc(void* context) {
             if (ENET_TIME_LESS(peer->nextTimeout, client->serviceTime)) {
                 // This can happen when we have no unacked reliable messages
                 waitTimeMs = 10;
+                noReliableDataInFlight = true;
             }
             else {
                 // We add 1 ms just to ensure we're unlikely to undershoot the sleep() and have to
@@ -1048,6 +1054,17 @@ static void controlReceiveThreadFunc(void* context) {
                 }
             }
             else {
+                // Nothing wakes this thread when the input thread sends a packet. If nothing
+                // reliable was in flight when we computed the wait time above, an input packet
+                // sent during the 10 ms wait would have its retransmission timer serviced up
+                // to 10 ms late if it's lost. While input is flowing (a packet sent in the last
+                // 50 ms), wake up every millisecond instead. If something was already in flight,
+                // its timeout is the earliest one, so the wait time computed above is correct.
+                if (noReliableDataInFlight &&
+                    (uint32_t)PltGetMillis() - atomic_load_explicit(&lastInputSendTimeMs, memory_order_relaxed) < 50) {
+                    waitTimeMs = MIN(waitTimeMs, 1);
+                }
+
                 // No events ready - wait for readability or a local RTO timer to expire
                 enet_uint32 condition = ENET_SOCKET_WAIT_RECEIVE;
                 enet_socket_wait(client->socket, &condition, waitTimeMs);
@@ -1491,6 +1508,8 @@ int sendInputPacketOnControlStream(unsigned char* data, unsigned int length, uin
     if (!sendMessageEnet(PTYPE_INPUT_DATA, length, data, channelId, flags, moreData)) {
         return -1;
     }
+
+    atomic_store_explicit(&lastInputSendTimeMs, (uint32_t)PltGetMillis(), memory_order_relaxed);
 
     return 0;
 }
