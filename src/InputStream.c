@@ -246,7 +246,6 @@ static uint32_t getUtf8CodePointLength(const char* utf8Text, uint32_t offset) {
     return codePointLength;
 }
 
-// Input thread proc
 // Returns true if a controller packet is waiting in the queue. Since the queue is
 // FIFO, such a packet sits behind the packet the input thread is processing now.
 static bool isControllerPacketQueued(void) {
@@ -264,6 +263,7 @@ static bool isControllerPacketQueued(void) {
     return queued;
 }
 
+// Input thread proc
 static void inputSendThreadProc(void* context) {
     SOCK_RET err;
     PPACKET_HOLDER holder;
