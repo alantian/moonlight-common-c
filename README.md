@@ -15,6 +15,7 @@ used by [alantian/moonlight-qt](https://github.com/alantian/moonlight-qt) and
 - Opt-in AC-3 / E-AC-3 audio negotiation (`STREAM_CONFIGURATION.supportedAudioCodecs`)
 - Opt-in high-quality Dolby audio (`AUDIO_CODEC_FLAG_DOLBY_HIGH_QUALITY`: requests Vibeshine's high AC-3/E-AC-3 bitrate via `x-nv-audio.surround.AudioQuality`; host-confirmed tier via `LiGetNegotiatedAudioQuality()`) — for Vibeshine ([Nonary/vibeshine](https://github.com/Nonary/vibeshine)@d6c7144)
 - FEC recovery for hosts that cap the packet size; capture-timing tests built from Vibeshine's packetizer; `MOONLIGHT_CAPTURE_TIMING=0` opt-out
+- PyroWave partial-frame grace: a frame with at least 97% of its data packets in when its on-time reassembly deadline expires gets 200 us more, once, before it is delivered with holes (`LiSetPartialFrameGrace()`, active only with a `LiSetVideoReassemblyDeadlineCallback()`) — from [MoreOrLessSoftware/moonlight-common-c](https://github.com/MoreOrLessSoftware/moonlight-common-c)@330e8031
 - Touch, pen and controller motion/touchpad packets are no longer dropped by ENet's packet throttle on links with jitter (Wi-Fi, VPN) — from [jlobue10/moonlight-common-c](https://github.com/jlobue10/moonlight-common-c)@bad7f99, kept upstream-ready on `upstream-fix/enet-input-throttle`
 
 Stock Sunshine/GFE sessions behave exactly like upstream.
