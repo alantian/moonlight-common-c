@@ -59,6 +59,32 @@ int main(void) {
     CHECK(chooseAudioCodec(both, 2, duplicateSdp) == AUDIO_CODEC_OPUS);
     CHECK(chooseAudioCodec(both, 2, indentedSdp) == AUDIO_CODEC_OPUS);
 
+    // High-quality Dolby (AUDIO_CODEC_FLAG_DOLBY_HIGH_QUALITY) is requested only
+    // when the app opted in and a Dolby codec is being accepted; Opus keeps the
+    // stock AudioQuality logic.
+    const int hq = AUDIO_CODEC_FLAG_DOLBY_HIGH_QUALITY;
+    CHECK((hq & AUDIO_CODEC_MASK_DOLBY) == 0);
+    CHECK(chooseAudioCodec(both | hq, 2, ac3Sdp) == AUDIO_CODEC_AC3);
+    CHECK(chooseAudioCodec(both | hq, 6, eac3Sdp) == AUDIO_CODEC_EAC3);
+    CHECK(chooseAudioCodec(hq, 2, ac3Sdp) == AUDIO_CODEC_OPUS);
+    CHECK(chooseAudioCodec(both | hq, 2, stockSdp) == AUDIO_CODEC_OPUS);
+    CHECK(wantDolbyHighQuality(both | hq, AUDIO_CODEC_AC3));
+    CHECK(wantDolbyHighQuality(AUDIO_CODEC_EAC3 | hq, AUDIO_CODEC_EAC3));
+    CHECK(!wantDolbyHighQuality(both, AUDIO_CODEC_AC3));
+    CHECK(!wantDolbyHighQuality(both | hq, AUDIO_CODEC_OPUS));
+    CHECK(!wantDolbyHighQuality(hq, AUDIO_CODEC_OPUS));
+    CHECK(!wantDolbyHighQuality(0, AUDIO_CODEC_OPUS));
+
+    // Host confirmation header (sent by Vibeshine only for Dolby).
+    CHECK(parseAudioQualityHeader(NULL) == LI_AUDIO_QUALITY_UNKNOWN);
+    CHECK(parseAudioQualityHeader("0") == LI_AUDIO_QUALITY_STANDARD);
+    CHECK(parseAudioQualityHeader("1") == LI_AUDIO_QUALITY_HIGH);
+    CHECK(parseAudioQualityHeader(" 1\r\n") == LI_AUDIO_QUALITY_HIGH);
+    CHECK(parseAudioQualityHeader("") == LI_AUDIO_QUALITY_UNKNOWN);
+    CHECK(parseAudioQualityHeader("2") == LI_AUDIO_QUALITY_UNKNOWN);
+    CHECK(parseAudioQualityHeader("10") == LI_AUDIO_QUALITY_UNKNOWN);
+    CHECK(parseAudioQualityHeader("high") == LI_AUDIO_QUALITY_UNKNOWN);
+
     puts("audio codec negotiation ok");
     return 0;
 }

@@ -442,7 +442,12 @@ static PSDP_OPTION getAttributesList(void) {
         AudioPacketDuration = 5;
     }
     else {
-        err |= addAttributeString(&optionHead, "x-nv-audio.surround.AudioQuality", "0");
+        // Vibeshine picks the AC-3/E-AC-3 bitrate from AudioQuality when the codec is
+        // accepted below. Only an explicit app opt-in raises it; the Opus surround
+        // layout (HighQualitySurroundEnabled) is left alone.
+        DolbyHighQualityRequested = wantDolbyHighQuality(StreamConfig.supportedAudioCodecs, NegotiatedAudioCodec);
+        err |= addAttributeString(&optionHead, "x-nv-audio.surround.AudioQuality",
+                                  DolbyHighQualityRequested ? "1" : "0");
         HighQualitySurroundEnabled = false;
 
         if ((AudioCallbacks.capabilities & CAPABILITY_SLOW_OPUS_DECODER) ||

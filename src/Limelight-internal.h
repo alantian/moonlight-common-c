@@ -38,6 +38,8 @@ extern DECODER_RENDERER_CALLBACKS VideoCallbacks;
 extern AUDIO_RENDERER_CALLBACKS AudioCallbacks;
 extern int NegotiatedVideoFormat;
 extern int NegotiatedAudioCodec;
+extern int NegotiatedAudioQuality;
+extern bool DolbyHighQualityRequested;
 extern atomic_bool ConnectionInterrupted;
 extern bool HighQualitySurroundSupported;
 extern bool HighQualitySurroundEnabled;

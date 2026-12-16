@@ -486,6 +486,16 @@ typedef struct _OPUS_MULTISTREAM_CONFIGURATION {
 #define AUDIO_CODEC_EAC3 0x02
 #define AUDIO_CODEC_MASK_DOLBY (AUDIO_CODEC_AC3 | AUDIO_CODEC_EAC3)
 
+// Flag for STREAM_CONFIGURATION.supportedAudioCodecs (not a codec): request the
+// high Dolby bitrate when AC-3/E-AC-3 is accepted. Vibeshine picks the Dolby
+// bitrate from x-nv-audio.surround.AudioQuality: standard (0) is 128 kbit/s
+// stereo, 384 kbit/s AC-3 5.1 and 192 kbit/s E-AC-3 5.1; high (1) is 192, 640
+// and 384 kbit/s. Without this flag common-c sends exactly what it sends for
+// Opus. It has no effect unless a Dolby codec is accepted, and it never changes
+// the Opus surround configuration. See LiGetNegotiatedAudioQuality().
+// Added by alantian/moonlight-common-c.
+#define AUDIO_CODEC_FLAG_DOLBY_HIGH_QUALITY 0x100
+
 // Samples per channel in one AC-3 / E-AC-3 frame delivered by decodeAndPlaySample()
 #define AUDIO_DOLBY_SAMPLES_PER_FRAME 1536
 
@@ -1385,6 +1395,18 @@ bool LiIsHostPyroWaveCapable(void);
 // STREAM_CONFIGURATION.supportedAudioCodecs and the host offered and confirmed
 // that codec.
 int LiGetNegotiatedAudioCodec(void);
+
+// Dolby audio quality confirmed by the host for the current connection, from the
+// x-nv-audio.surround.AudioQuality header of the RTSP ANNOUNCE response, which
+// Vibeshine sends only for an accepted AC-3/E-AC-3 stream:
+// LI_AUDIO_QUALITY_STANDARD or LI_AUDIO_QUALITY_HIGH. LI_AUDIO_QUALITY_UNKNOWN
+// for Opus, a host that did not confirm it, or before the RTSP handshake. Valid
+// from the AudioRendererInit callback until the next LiStartConnection().
+// Added by alantian/moonlight-common-c.
+#define LI_AUDIO_QUALITY_UNKNOWN  (-1)
+#define LI_AUDIO_QUALITY_STANDARD 0
+#define LI_AUDIO_QUALITY_HIGH     1
+int LiGetNegotiatedAudioQuality(void);
 
 // Returns the single VIDEO_FORMAT_* value negotiated for the current connection,
 // or 0 before the RTSP DESCRIBE exchange. It is the same value passed to the

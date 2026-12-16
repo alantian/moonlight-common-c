@@ -123,6 +123,28 @@ int choosePyroWaveFallbackBitrate(int supportedVideoFormats, int negotiatedVideo
 int chooseAudioCodec(int supportedAudioCodecs, int channelCount, const char* sdpPayload);
 
 /**
+ * @brief Decide whether ANNOUNCE requests the high Dolby bitrate.
+ *
+ * True only when a Dolby codec is being accepted (x-ss-audio-codec-accept is
+ * sent) and the app set AUDIO_CODEC_FLAG_DOLBY_HIGH_QUALITY. Opus sessions keep
+ * the stock x-nv-audio.surround.AudioQuality logic.
+ *
+ * @param supportedAudioCodecs STREAM_CONFIGURATION.supportedAudioCodecs mask.
+ * @param negotiatedAudioCodec Codec chosen by chooseAudioCodec().
+ * @return true to send x-nv-audio.surround.AudioQuality=1 for Dolby.
+ */
+bool wantDolbyHighQuality(int supportedAudioCodecs, int negotiatedAudioCodec);
+
+/**
+ * @brief Parse the host's x-nv-audio.surround.AudioQuality reply header.
+ *
+ * @param value Header content, or NULL when the host did not send it.
+ * @return LI_AUDIO_QUALITY_STANDARD, LI_AUDIO_QUALITY_HIGH, or
+ *         LI_AUDIO_QUALITY_UNKNOWN for a missing or malformed value.
+ */
+int parseAudioQualityHeader(const char* value);
+
+/**
  * @brief Wire token for an AUDIO_CODEC_* value ("AC3", "EAC3", "Opus").
  */
 const char* getAudioCodecSdpName(int audioCodec);
