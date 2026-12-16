@@ -975,6 +975,8 @@ static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLe
 static void controlReceiveThreadFunc(void* context) {
     int err;
 
+    PltSetCurrentThreadLatencySensitive("ControlRecv");
+
     while (!PltIsThreadInterrupted(&controlReceiveThread)) {
         ENetEvent event;
         enet_uint32 waitTimeMs;
