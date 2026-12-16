@@ -20,6 +20,8 @@ DECODER_RENDERER_CALLBACKS VideoCallbacks;
 AUDIO_RENDERER_CALLBACKS AudioCallbacks;
 int NegotiatedVideoFormat;
 int NegotiatedAudioCodec;
+int NegotiatedAudioQuality;
+bool DolbyHighQualityRequested;
 atomic_bool ConnectionInterrupted;
 bool HighQualitySurroundSupported;
 bool HighQualitySurroundEnabled;
@@ -303,6 +305,8 @@ static int LiStartConnectionInternal(PSERVER_INFORMATION serverInfo, PSTREAM_CON
     memset(&LocalAddr, 0, sizeof(LocalAddr));
     NegotiatedVideoFormat = 0;
     NegotiatedAudioCodec = AUDIO_CODEC_OPUS;
+    NegotiatedAudioQuality = LI_AUDIO_QUALITY_UNKNOWN;
+    DolbyHighQualityRequested = false;
     memcpy(&StreamConfig, streamConfig, sizeof(StreamConfig));
     RemoteAddrString = strdup(serverInfo->address);
 

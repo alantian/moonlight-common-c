@@ -357,3 +357,30 @@ int chooseAudioCodec(int supportedAudioCodecs, int channelCount, const char* sdp
 
     return (supportedAudioCodecs & offered) ? offered : AUDIO_CODEC_OPUS;
 }
+
+bool wantDolbyHighQuality(int supportedAudioCodecs, int negotiatedAudioCodec) {
+    return (negotiatedAudioCodec & AUDIO_CODEC_MASK_DOLBY) != 0 &&
+           (supportedAudioCodecs & negotiatedAudioCodec) != 0 &&
+           (supportedAudioCodecs & AUDIO_CODEC_FLAG_DOLBY_HIGH_QUALITY) != 0;
+}
+
+int parseAudioQualityHeader(const char* value) {
+    if (value == NULL) {
+        return LI_AUDIO_QUALITY_UNKNOWN;
+    }
+
+    // Tolerate surrounding whitespace only
+    while (*value == ' ' || *value == '\t') {
+        value++;
+    }
+    if (*value != '0' && *value != '1') {
+        return LI_AUDIO_QUALITY_UNKNOWN;
+    }
+    int quality = *value == '1' ? LI_AUDIO_QUALITY_HIGH : LI_AUDIO_QUALITY_STANDARD;
+    for (value++; *value != '\0'; value++) {
+        if (*value != ' ' && *value != '\t' && *value != '\r' && *value != '\n') {
+            return LI_AUDIO_QUALITY_UNKNOWN;
+        }
+    }
+    return quality;
+}

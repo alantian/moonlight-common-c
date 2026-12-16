@@ -755,6 +755,10 @@ int LiGetNegotiatedAudioCodec(void) {
     return NegotiatedAudioCodec;
 }
 
+int LiGetNegotiatedAudioQuality(void) {
+    return NegotiatedAudioQuality;
+}
+
 int LiGetNegotiatedVideoFormat(void) {
     return NegotiatedVideoFormat;
 }
@@ -1257,10 +1261,28 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
                 Limelog("Host selected audio codec '%s' instead of %s; using Opus\n",
                         selectedCodec, getAudioCodecSdpName(NegotiatedAudioCodec));
                 NegotiatedAudioCodec = AUDIO_CODEC_OPUS;
+
+                // The AudioQuality=1 we sent for high-quality Dolby also selects the
+                // uncoupled high-quality Opus surround layout on the host.
+                if (DolbyHighQualityRequested &&
+                        CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(StreamConfig.audioConfiguration) > 2) {
+                    if (HighQualitySurroundSupported) {
+                        HighQualitySurroundEnabled = true;
+                    }
+                    else {
+                        Limelog("Host fell back to Opus surround without high-quality parameters\n");
+                    }
+                }
             }
             else {
-                Limelog("Audio codec: %s (%d ms frames)\n",
-                        getAudioCodecSdpName(NegotiatedAudioCodec), AUDIO_DOLBY_PACKET_DURATION_MS);
+                // Vibeshine confirms the Dolby bitrate tier (Dolby only)
+                NegotiatedAudioQuality = parseAudioQualityHeader(
+                    getOptionContent(response.options, "x-nv-audio.surround.AudioQuality"));
+                Limelog("Audio codec: %s (%d ms frames, %s quality%s)\n",
+                        getAudioCodecSdpName(NegotiatedAudioCodec), AUDIO_DOLBY_PACKET_DURATION_MS,
+                        NegotiatedAudioQuality == LI_AUDIO_QUALITY_HIGH ? "high" :
+                            NegotiatedAudioQuality == LI_AUDIO_QUALITY_STANDARD ? "standard" : "unconfirmed",
+                        DolbyHighQualityRequested ? ", high requested" : "");
                 AudioPacketDuration = AUDIO_DOLBY_PACKET_DURATION_MS;
             }
         }
