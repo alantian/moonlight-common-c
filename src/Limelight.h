@@ -1034,6 +1034,23 @@ int LiSendMultiControllerEvent(uint8_t controllerNumber, uint16_t activeGamepadM
 #define LI_CTYPE_PS       0x02
 #define LI_CTYPE_NINTENDO 0x03
 #define LI_CTYPE_STEAM    0x04 // Valve Steam Controller (Xbox-style layout plus dual touchpads, gyro/accel and grip buttons)
+// Optional controller model (Sunshine 2026.12+, SunshineStream/Sunshine#6251). A host that sets
+// LI_FF_CONTROLLER_MODEL reads the arrival type byte as family (LI_CTYPE_*, low nibble) plus model
+// (LI_CMODEL_*, high nibble) and, in automatic mode, emulates the matching model. Pack the type
+// with LI_CTYPE_WITH_MODEL() and pass it to LiSendControllerArrivalEvent() or
+// LiSendControllerSpeakerArrivalEvent(): the model nibble is stripped before sending unless the
+// host advertised LI_FF_CONTROLLER_MODEL, so older Sunshine, Vibeshine and GFE see the plain family.
+// Wire values follow Sunshine's platf::gamepad_model_t.
+#define LI_CMODEL_UNSPECIFIED 0x0
+#define LI_CMODEL_XBOX_360    0x1
+#define LI_CMODEL_XBOX_ONE    0x2
+#define LI_CMODEL_XBOX_SERIES 0x3
+#define LI_CMODEL_DUALSHOCK4  0x4
+#define LI_CMODEL_DUALSENSE   0x5
+#define LI_CMODEL_SWITCH_PRO  0x6
+#define LI_CTYPE_WITH_MODEL(type, model) ((uint8_t)(((type) & 0x0F) | (((model) & 0x0F) << 4)))
+#define LI_CTYPE_FAMILY(type) ((uint8_t)((type) & 0x0F))
+#define LI_CTYPE_MODEL(type) ((uint8_t)(((type) >> 4) & 0x0F))
 #define LI_CCAP_ANALOG_TRIGGERS 0x01 // Reports values between 0x00 and 0xFF for trigger axes
 #define LI_CCAP_RUMBLE          0x02 // Can rumble in response to ConnListenerRumble() callback
 #define LI_CCAP_TRIGGER_RUMBLE  0x04 // Can rumble triggers in response to ConnListenerRumbleTriggers() callback
@@ -1214,6 +1231,17 @@ uint64_t LiGetMillis(void);
 // usual. Set it before LiStartConnection(); NULL disables it.
 typedef uint64_t (*LiVideoReassemblyDeadlineCallback)(uint32_t rtpTimestamp);
 void LiSetVideoReassemblyDeadlineCallback(LiVideoReassemblyDeadlineCallback callback);
+
+// PyroWave only, with a reassembly deadline callback installed. A frame with at
+// least minReceivedPercent of its data packets in when its precise reassembly
+// deadline first expires (its on-time deadline, see
+// LiVideoReassemblyDeadlineCallback, or the short packet silence that follows
+// it once that has passed) gets up to graceUs more, once, to complete before it
+// is delivered with holes. A nearly complete frame often
+// needs only its last packet or two, and cutting it then loses detail for
+// nothing. Defaults to 200 us at 97%; graceUs 0 turns it off. Safe to call
+// from any thread.
+void LiSetPartialFrameGrace(int graceUs, int minReceivedPercent);
 
 // Called on the receive thread at the first accepted packet of a new frame.
 // Install before starting the connection. The callback must not wait for rendering.
@@ -1428,6 +1456,7 @@ void LiRequestIdrFrame(void);
 // This function returns any extended feature flags supported by the host.
 #define LI_FF_PEN_TOUCH_EVENTS        0x01 // LiSendTouchEvent()/LiSendPenEvent() supported
 #define LI_FF_CONTROLLER_TOUCH_EVENTS 0x02 // LiSendControllerTouchEvent() supported
+#define LI_FF_CONTROLLER_MODEL        0x04 // Arrival type byte may carry a LI_CMODEL_* in its high nibble
 uint32_t LiGetHostFeatureFlags(void);
 
 // This function returns a pairing PIN string. It must be freed by calling LiFreePairingPin().

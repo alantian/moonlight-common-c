@@ -47,6 +47,15 @@
 #define PYROWAVE_TAIL_SILENCE_US 3000
 #define PYROWAVE_LATE_TAIL_SILENCE_US 1200
 
+// A frame that reaches its on-time deadline with nearly all of its data packets
+// in often needs only its last packet or two, a few microseconds away; cutting
+// it then loses detail and gains nothing. Such a frame gets this much longer,
+// once (see LiSetPartialFrameGrace()).
+#define PYROWAVE_PARTIAL_GRACE_US 200
+#define PYROWAVE_PARTIAL_GRACE_MIN_PERCENT 97
+static atomic_int partialGraceUs = PYROWAVE_PARTIAL_GRACE_US;
+static atomic_int partialGraceMinPercent = PYROWAVE_PARTIAL_GRACE_MIN_PERCENT;
+
 static LiVideoReassemblyDeadlineCallback reassemblyDeadlineCallback;
 static LiVideoFrameStartCallback frameStartCallback;
 
@@ -56,6 +65,11 @@ void LiSetVideoFrameStartCallback(LiVideoFrameStartCallback callback) {
 
 void LiSetVideoReassemblyDeadlineCallback(LiVideoReassemblyDeadlineCallback callback) {
     reassemblyDeadlineCallback = callback;
+}
+
+void LiSetPartialFrameGrace(int graceUs, int minReceivedPercent) {
+    atomic_store_explicit(&partialGraceMinPercent, minReceivedPercent, memory_order_relaxed);
+    atomic_store_explicit(&partialGraceUs, graceUs > 0 ? graceUs : 0, memory_order_relaxed);
 }
 
 void RtpvInitializeQueue(PRTP_VIDEO_QUEUE queue) {
@@ -82,6 +96,7 @@ void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue) {
     queue->pendingFrameDeadlineUs = 0;
     queue->pendingFrameDeadlinePrecise = false;
     queue->onTimeDeadlineQueried = false;
+    queue->partialGraced = false;
     purgeListEntries(&queue->deferredPacketList);
 }
 
@@ -769,9 +784,39 @@ bool RtpvPendingFrameDeadlineIsPrecise(PRTP_VIDEO_QUEUE queue) {
     return queue->pendingFrameDeadlineUs != 0 && queue->pendingFrameDeadlinePrecise;
 }
 
+// Percentage of the current frame's data packets that are in: earlier blocks'
+// received packets (not their zero-filled stand-ins) plus the current block's.
+static int receivedDataPercent(PRTP_VIDEO_QUEUE queue) {
+    uint32_t received = queue->receivedDataPackets;
+    uint32_t total = queue->bufferDataPackets;
+    for (PRTPV_QUEUE_ENTRY entry = queue->completedFecBlockList.head; entry != NULL; entry = entry->next) {
+        total++;
+        if (!entry->isLost) {
+            received++;
+        }
+    }
+    return total != 0 ? (int)(((uint64_t)received * 100) / total) : 0;
+}
+
 bool RtpvExpirePendingFrame(PRTP_VIDEO_QUEUE queue, uint64_t nowUs) {
     if (queue->pendingFrameDeadlineUs == 0 || nowUs < queue->pendingFrameDeadlineUs) {
         return false;
+    }
+    // A frame nearly complete at its first precise deadline (the on-time deadline,
+    // or the late silence after it) gets a little longer, once.
+    // The receive thread waits for the deadline as it now stands. Packets that
+    // arrive meanwhile re-arm the usual late silence, and the frame is not graced again.
+    if (queue->pendingFrameDeadlinePrecise && !queue->partialGraced) {
+        int graceUs = atomic_load_explicit(&partialGraceUs, memory_order_relaxed);
+        queue->partialGraced = true;
+        if (graceUs > 0 && (NegotiatedVideoFormat & VIDEO_FORMAT_MASK_PYROWAVE) &&
+                queue->pendingFecBlockList.count != 0 &&
+                receivedDataPercent(queue) >= atomic_load_explicit(&partialGraceMinPercent, memory_order_relaxed)) {
+            queue->pendingFrameDeadlineUs += (uint64_t)graceUs;
+            if (nowUs < queue->pendingFrameDeadlineUs) {
+                return false;
+            }
+        }
     }
     // An unsafe/unknown critical prefix falls back to boundary-based delivery.
     // A subsequently received unique packet will arm another silence interval.
@@ -899,6 +944,7 @@ static int addPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRT
 
         queue->pendingFrameDeadlineUs = 0;
         queue->onTimeDeadlineQueried = false;
+        queue->partialGraced = false;
         if (queue->pendingFecBlockList.count != 0) {
             // Report the final status of the FEC queue before dropping this frame
             reportFinalFrameFecStatus(queue);
