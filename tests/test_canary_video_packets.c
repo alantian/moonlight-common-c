@@ -844,6 +844,84 @@ static void runPyroWaveReorder(void) {
     stopClient();
 }
 
+// ---------------------------------------------------------------------------
+// PyroWave partial-frame grace (LiSetPartialFrameGrace())
+// ---------------------------------------------------------------------------
+// Any nonzero time in the past: the on-time deadline has passed, so the late
+// packet silence governs and the deadline is precise.
+static uint64_t pastReassemblyDeadline(uint32_t rtpTimestamp) { (void)rtpTimestamp; return 1; }
+
+// Sends a 100-shard PyroWave frame (6 critical) losing `lostCount` detail shards
+// starting at detail shard 50 (or delivering the first of them late when
+// `lateArrives` is set), then checks the deadline the queue sets for it.
+static void runGraceCase(bool callback, int graceUs, int lostCount, bool lateArrives,
+                         bool expectGrace) {
+    HOST h;
+    const int packetSize = 1392;
+    const size_t shardPayload = packetSize - 16;
+    hostInit(&h, packetSize, false, true, 20);
+    startClient(VIDEO_FORMAT_PYROWAVE, packetSize, false);
+    LiSetVideoReassemblyDeadlineCallback(callback ? pastReassemblyDeadline : NULL);
+    LiSetPartialFrameGrace(graceUs, 97);
+
+    size_t size = makePyroWave(frameBuffer, shardPayload, 8, 100);
+    hostSendFrame(&h, frameBuffer, size, 2, 10, 0, 6 * shardPayload - 8);
+    int late = -1;
+    for (int i = 0; i < wireCount; i++) {
+        if (wire[i].block == 1 && wire[i].shard >= 50 && wire[i].shard < 50 + lostCount) {
+            if (late < 0) late = i;
+            continue;
+        }
+        clientReceive(&wire[i]);
+    }
+
+    uint64_t deadline = RtpvGetPendingFrameDeadlineUs(&rtpQueue);
+    CHECK(deadline != 0);
+    CHECK(RtpvPendingFrameDeadlineIsPrecise(&rtpQueue) == callback);
+    int lost[8];
+    int n = 0;
+    if (expectGrace) {
+        CHECK(!RtpvExpirePendingFrame(&rtpQueue, deadline));
+        CHECK(RtpvGetPendingFrameDeadlineUs(&rtpQueue) == deadline + (uint64_t)graceUs);
+        CHECK(!RtpvExpirePendingFrame(&rtpQueue, deadline + (uint64_t)graceUs - 1));
+        if (lateArrives) {
+            // The missing packet makes it within the grace: the frame is whole
+            clientReceive(&wire[late]);
+            CHECK(RtpvGetPendingFrameDeadlineUs(&rtpQueue) == 0);
+        }
+        else {
+            CHECK(RtpvExpirePendingFrame(&rtpQueue, deadline + (uint64_t)graceUs));
+        }
+    }
+    else {
+        CHECK(RtpvExpirePendingFrame(&rtpQueue, deadline));
+    }
+    if (!lateArrives) {
+        for (int i = 0; i < lostCount; i++) lost[n++] = 6 + 50 + i;
+    }
+    lost[n] = -1;
+    EXPECT e = {frameBuffer, size, 0, 10, FRAME_TYPE_IDR, false, shardPayload, 8, 6, lost};
+    checkFrame(&e);
+    for (int i = 0; i < wireCount; i++) free(wire[i].data);
+    wireCount = 0;
+    LiSetVideoReassemblyDeadlineCallback(NULL);
+    LiSetPartialFrameGrace(200, 97);
+    stopClient();
+}
+
+static void runPartialGrace(void) {
+    scenario = "PyroWave grace: 99% in at the on-time deadline, cut after the grace";
+    runGraceCase(true, 200, 1, false, true);
+    scenario = "PyroWave grace: missing packet arrives within the grace";
+    runGraceCase(true, 200, 1, true, true);
+    scenario = "PyroWave grace: off (graceUs 0)";
+    runGraceCase(true, 0, 1, false, false);
+    scenario = "PyroWave grace: 96% in is below the threshold";
+    runGraceCase(true, 200, 4, false, false);
+    scenario = "PyroWave grace: no deadline callback, plain packet silence";
+    runGraceCase(false, 200, 1, false, false);
+}
+
 static void runCaptureTimingOptOut(void) {
     static const char describe[] =
         "v=0\r\na=x-ss-general.featureFlags:3\r\na=x-ss-video.captureTiming:1\r\n";
@@ -904,6 +982,7 @@ int main(void) {
     runReorder(65536 - 62, true, true);
     scenario = "PyroWave, reordering across frames";
     runPyroWaveReorder();
+    runPartialGrace();
     runCaptureTimingOptOut();
     if (failures) {
         fprintf(stderr, "%d canary video packet check(s) failed\n", failures);

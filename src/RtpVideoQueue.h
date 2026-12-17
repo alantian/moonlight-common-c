@@ -49,6 +49,9 @@ typedef struct _RTP_VIDEO_QUEUE {
     uint64_t onTimeDeadlineUs;
     bool onTimeDeadlineQueried;
     bool pendingFrameDeadlinePrecise;
+    // The current block has had its precise deadline extended once (see
+    // LiSetPartialFrameGrace()), or was judged not to need it.
+    bool partialGraced;
     uint32_t bufferLowestSequenceNumber;
     uint32_t bufferHighestSequenceNumber;
     uint32_t bufferFirstParitySequenceNumber;
