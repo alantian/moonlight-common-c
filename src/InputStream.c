@@ -1382,6 +1382,12 @@ static int sendControllerArrivalEvent(uint8_t controllerNumber, uint16_t activeG
     // Sunshine supports up to 16 controllers
     controllerNumber %= MAX_GAMEPADS;
 
+    // Only hosts advertising LI_FF_CONTROLLER_MODEL read the high nibble as a model. Everyone
+    // else compares the whole byte against LI_CTYPE_*, so send just the family to them.
+    if (!(IS_SUNSHINE() && (SunshineFeatureFlags & LI_FF_CONTROLLER_MODEL))) {
+        type = LI_CTYPE_FAMILY(type);
+    }
+
     // Always set the older touchpad cap if we have dual touchpads
     if (capabilities & LI_CCAP_DUAL_TOUCHPAD) {
         capabilities |= LI_CCAP_TOUCHPAD;
@@ -1426,9 +1432,9 @@ int LiSendControllerSpeakerArrivalEvent(uint8_t controllerNumber, uint16_t activ
     if (!atomic_load_explicit(&initialized, memory_order_acquire)) return -2;
     if (controllerNumber >= MAX_GAMEPADS) return -1;
     if (!(IS_SUNSHINE() && ControllerSpeakerPcmCallback && speakerOwner &&
-          type == LI_CTYPE_PS && (capabilities & LI_CCAP_PS_SPEAKER_PCM))) {
+          LI_CTYPE_FAMILY(type) == LI_CTYPE_PS && (capabilities & LI_CCAP_PS_SPEAKER_PCM))) {
         speakerOwner = 0;
-        if (type == LI_CTYPE_PS) capabilities &= ~LI_CCAP_PS_SPEAKER_PCM;
+        if (LI_CTYPE_FAMILY(type) == LI_CTYPE_PS) capabilities &= ~LI_CCAP_PS_SPEAKER_PCM;
     }
     return sendControllerArrivalEvent(controllerNumber, activeGamepadMask, type,
                                       supportedButtonFlags, capabilities, speakerOwner);
