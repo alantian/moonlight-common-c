@@ -10,7 +10,7 @@ cc=${CC:-cc}
 # System libraries the production sources under test call directly (sockets on Windows).
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) syslibs="-lws2_32 -lwinmm" ;; *) syslibs= ;; esac
 # Match sanitizer flags used to build the library via CFLAGS, when applicable.
-for test in steam_haptic steam_settings steam_attributes controller_batching control_truncation input_motion enet_throttle controller_model; do
+for test in steam_haptic steam_settings steam_attributes controller_batching control_truncation input_motion enet_throttle input_send_latency controller_model; do
     extra_flags=
     # Exercise the input producer assertions in debug builds.
     if [ "$test" = controller_batching ]; then extra_flags=-DLC_DEBUG; fi
@@ -27,4 +27,5 @@ done
 "$build/test-control_truncation"
 "$build/test-input_motion"
 "$build/test-enet_throttle"
+"$build/test-input_send_latency"
 "$build/test-controller_model"
