@@ -803,6 +803,17 @@ void LiStopConnection(void);
 // so it is not safe to start another connection before the first LiStartConnection() call returns.
 void LiInterruptConnection(void);
 
+// Sets how long a running stream waits for a silent network (a Wi-Fi roam or dropout, a VPN
+// moving to another path) before it ends with error -1. What ends the stream then is the
+// control stream's peer timeout, 10 seconds by default. 0, the default, keeps that; a value
+// above 10000 ms becomes the peer timeout of the next LiStartConnection() (capped at 600000 ms),
+// smaller values change nothing. The host has its own timeouts and ends the session when they
+// run out first: `ping_timeout` (10 seconds by default) and its ENet control peer timeout, which
+// with defaults drops a silent client after about 5 seconds (raise `control_peer_timeout` on
+// Vibeshine; Sunshine v2026.1214+ derives it from `ping_timeout`). Call before
+// LiStartConnection(); the value stays until it is set again.
+void LiSetNetworkGracePeriodMs(int gracePeriodMs);
+
 // Use to get a user-visible string to display initialization progress
 // from the integer passed to the ConnListenerStageXXX callbacks
 const char* LiGetStageName(int stage);
