@@ -583,7 +583,15 @@ int RtpaAddPacket(PRTP_AUDIO_QUEUE queue, PRTP_PACKET packet, uint16_t length) {
 
         // This is the common case - an in-order receive of the next data shard.
         // We handle this quickly by telling the caller to immediately consume it.
-        if (packet->sequenceNumber == queue->nextRtpSequenceNumber) {
+        //
+        // If any later packet arrived before this one (a later shard of this FEC block
+        // or a packet of a later block), we take the slow path below instead. It returns
+        // those packets too as soon as they are next in sequence, and it tries FEC recovery,
+        // which this packet may now make possible. Otherwise the rest of the block could
+        // be given up as lost while we already have enough shards to recover it.
+        if (packet->sequenceNumber == queue->nextRtpSequenceNumber &&
+                fecBlock->dataShardsReceived == pos + 1 && fecBlock->fecShardsReceived == 0 &&
+                fecBlock->next == NULL) {
             queue->nextRtpSequenceNumber = packet->sequenceNumber + 1;
 
             // We are going to return this entry, so update the FEC block
