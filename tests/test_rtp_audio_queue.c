@@ -7,8 +7,12 @@
 // LC_DEBUG enables the queue's own invariant checks (validateFecBlockState).
 // LC_FUZZING keeps its debug-only FEC validation mode (a random synthetic drop
 // that needs one shard more) out of the way, so the counts are deterministic.
+#ifndef LC_DEBUG
 #define LC_DEBUG
+#endif
+#ifndef LC_FUZZING
 #define LC_FUZZING
+#endif
 #define PltGetMicroseconds testNowUs
 #include "../src/RtpAudioQueue.c"
 
