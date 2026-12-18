@@ -833,6 +833,39 @@ static void disableEnetPacketThrottle(ENetPeer* enetPeer) {
     enetPeer->packetThrottle = enetPeer->packetThrottleLimit;
 }
 
+// The control peer's default timeout: a silent host (or network) ends the stream after this.
+#define CONTROL_PEER_TIMEOUT_MS 10000
+// Upper bound for LiSetNetworkGracePeriodMs(), so a bogus value cannot hang a dead stream for hours.
+#define CONTROL_PEER_MAX_GRACE_MS 600000
+
+static int networkGracePeriodMs;
+
+void LiSetNetworkGracePeriodMs(int gracePeriodMs) {
+    if (gracePeriodMs <= 0) {
+        gracePeriodMs = 0;
+    }
+    else if (gracePeriodMs > CONTROL_PEER_MAX_GRACE_MS) {
+        gracePeriodMs = CONTROL_PEER_MAX_GRACE_MS;
+    }
+    networkGracePeriodMs = gracePeriodMs;
+}
+
+// The control peer timeout for the next connection: the default, or a longer network grace period.
+static enet_uint32 controlPeerTimeoutMs(void) {
+    return networkGracePeriodMs > CONTROL_PEER_TIMEOUT_MS ? (enet_uint32)networkGracePeriodMs : CONTROL_PEER_TIMEOUT_MS;
+}
+
+// Set the peer timeout and limit backoff to 2x RTT. ENet already treats "no route" send errors
+// (ENETUNREACH, EHOSTUNREACH, ...) as packet loss, so during a Wi-Fi roam or dropout this
+// timeout is what ends the stream.
+static void setControlPeerTimeout(ENetPeer* enetPeer) {
+    enet_uint32 timeoutMs = controlPeerTimeoutMs();
+    enet_peer_timeout(enetPeer, 2, timeoutMs, timeoutMs);
+    if (timeoutMs != CONTROL_PEER_TIMEOUT_MS) {
+        Limelog("Control peer timeout: %u ms (network grace period)\n", (unsigned)timeoutMs);
+    }
+}
+
 // This intercept function drops disconnect events to allow us to process
 // pending receives first. It works around what appears to be a bug in ENet
 // where pending disconnects can cause loss of unprocessed received data.
@@ -1901,8 +1934,8 @@ int startControlStream(void) {
     // The 3DS can take a bit longer to set up when starting fresh
     enet_peer_timeout(peer, 2, 60000, 60000);
 #else
-    // Set the peer timeout to 10 seconds and limit backoff to 2x RTT
-    enet_peer_timeout(peer, 2, 10000, 10000);
+    // Set the peer timeout to 10 seconds (or a longer network grace period) and limit backoff to 2x RTT
+    setControlPeerTimeout(peer);
 #endif
 
     // Don't let ENet drop our unreliable input packets
