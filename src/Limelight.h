@@ -807,8 +807,10 @@ void LiInterruptConnection(void);
 // moving to another path) before it ends with error -1. What ends the stream then is the
 // control stream's peer timeout, 10 seconds by default. 0, the default, keeps that; a value
 // above 10000 ms becomes the peer timeout of the next LiStartConnection() (capped at 600000 ms),
-// smaller values change nothing. The host has its own timeout (Sunshine/Vibeshine `ping_timeout`,
-// 10 seconds by default) and ends the session when that runs out first. Call before
+// smaller values change nothing. The host has its own timeouts and ends the session when they
+// run out first: `ping_timeout` (10 seconds by default) and its ENet control peer timeout, which
+// with defaults drops a silent client after about 5 seconds (raise `control_peer_timeout` on
+// Vibeshine; Sunshine v2026.1214+ derives it from `ping_timeout`). Call before
 // LiStartConnection(); the value stays until it is set again.
 void LiSetNetworkGracePeriodMs(int gracePeriodMs);
 
