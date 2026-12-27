@@ -44,12 +44,16 @@ static bool ensurePsaCryptoInit(void) {
 #include <openssl/bn.h>
 #include <openssl/buffer.h>
 #include <openssl/crypto.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
-#if (OPENSSL_VERSION_NUMBER >= 0x10100000L) && !defined(OPENSSL_NO_EC)
+#if !defined(OPENSSL_NO_EC)
 #include <openssl/ec.h>
 #endif
 #include <openssl/objects.h>
 #include <openssl/opensslv.h>
+#if (OPENSSL_VERSION_NUMBER < 0x10101000L)
+#error OpenSSL 1.1.1 or later is required
+#endif
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
 #include <openssl/core_names.h>
 #include <openssl/encoder.h>
@@ -58,7 +62,9 @@ static bool ensurePsaCryptoInit(void) {
 #include <openssl/pem.h>
 #include <openssl/rand.h>
 #include <openssl/rsa.h>
+#include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <openssl/x509_vfy.h>
 #include <openssl/x509v3.h>
 #endif
 
@@ -852,6 +858,50 @@ bool PltGenerateSelfSignedCertAndKeyPem(PPLT_PRIVATE_KEY key,
     return false;
 }
 
+int PltProbeServerTlsIdentity(SOCKET sock,
+                              const char* sniHost,
+                              const char* verifyHost,
+                              bool verifyHostIsIp,
+                              const char* clientCertPem,
+                              const char* clientKeyPem,
+                              uint32_t timeoutMs,
+                              bool* isSelfSigned,
+                              unsigned char* spkiSha256,
+                              size_t* spkiSha256Length,
+                              char** peerCertChainPem) {
+    (void)sock;
+    (void)sniHost;
+    (void)verifyHost;
+    (void)verifyHostIsIp;
+    (void)clientCertPem;
+    (void)clientKeyPem;
+    (void)timeoutMs;
+    (void)isSelfSigned;
+    (void)spkiSha256;
+    (void)spkiSha256Length;
+    (void)peerCertChainPem;
+    return PLT_TLS_PROBE_UNSUPPORTED;
+}
+
+int PltInspectCertChainPem(const char* certChainPem,
+                           size_t certChainPemLength,
+                           const char* verifyHost,
+                           bool verifyHostIsIp,
+                           bool* isSelfSigned,
+                           unsigned char* spkiSha256,
+                           size_t* spkiSha256Length,
+                           char** normalizedCertChainPem) {
+    (void)certChainPem;
+    (void)certChainPemLength;
+    (void)verifyHost;
+    (void)verifyHostIsIp;
+    (void)isSelfSigned;
+    (void)spkiSha256;
+    (void)spkiSha256Length;
+    (void)normalizedCertChainPem;
+    return PLT_TLS_PROBE_UNSUPPORTED;
+}
+
 #else /* OpenSSL */
 
 struct _PLT_CERT {
@@ -861,32 +911,6 @@ struct _PLT_CERT {
 struct _PLT_PRIVATE_KEY {
     EVP_PKEY* pkey;
 };
-
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-#define EVP_MD_CTX_new() EVP_MD_CTX_create()
-#define EVP_MD_CTX_free(ctx) EVP_MD_CTX_destroy((ctx))
-#define X509_getm_notBefore(x) X509_get_notBefore((x))
-#define X509_getm_notAfter(x) X509_get_notAfter((x))
-#define ASN1_STRING_get0_data(x) ASN1_STRING_data((ASN1_STRING*)(x))
-
-static inline void X509_get0_signature(const ASN1_BIT_STRING** psig, const X509_ALGOR** palg, const X509* x) {
-    if (psig != NULL) {
-        *psig = x->signature;
-    }
-    if (palg != NULL) {
-        *palg = x->sig_alg;
-    }
-}
-#endif
-
-#if (OPENSSL_VERSION_NUMBER < 0x10101000L)
-#define EVP_DigestVerify(ctx, sigret, siglen, tbs, tbslen) \
-    (EVP_DigestVerifyUpdate((ctx), (tbs), (tbslen)) > 0 ? \
-     EVP_DigestVerifyFinal((ctx), (unsigned char*)(sigret), (siglen)) : -1)
-#define EVP_DigestSign(ctx, sigret, siglen, tbs, tbslen) \
-    (((sigret) == NULL || EVP_DigestSignUpdate((ctx), (tbs), (tbslen)) > 0) ? \
-     EVP_DigestSignFinal((ctx), (sigret), (siglen)) : 0)
-#endif
 
 #if (OPENSSL_VERSION_NUMBER < 0x30000000L)
 #define EVP_MD_get_size(md) EVP_MD_size((md))
@@ -911,7 +935,7 @@ static inline EVP_PKEY* EVP_RSA_gen(int bits) {
     return pk;
 }
 
-#if (OPENSSL_VERSION_NUMBER >= 0x10100000L) && !defined(OPENSSL_NO_EC)
+#if !defined(OPENSSL_NO_EC)
 static inline EVP_PKEY* EVP_EC_gen(const char* curve) {
     EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
     EVP_PKEY* pk = NULL;
@@ -939,11 +963,7 @@ static inline EVP_PKEY* EVP_EC_gen(const char* curve) {
 #endif
 
 static BIO* createBioFromBuffer(const char* data, size_t len) {
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    return BIO_new_mem_buf((void*)data, (int)len);
-#else
     return BIO_new_mem_buf(data, (int)len);
-#endif
 }
 
 static const EVP_MD* getDigestForKey(EVP_PKEY* pkey) {
@@ -993,7 +1013,7 @@ static const EVP_MD* getDigestForKey(EVP_PKEY* pkey) {
         }
     }
 
-    // Enforce >= 256-bit digest (OpenSSL 1.0.x defaults RSA to SHA-1)
+    // Enforce >= 256-bit digest
     if (md != NULL && EVP_MD_get_size(md) >= 32) {
         return md;
     }
@@ -1226,10 +1246,10 @@ PPLT_PRIVATE_KEY PltGenerateEcPrivateKey(const char* curve) {
         return NULL;
     }
 
-#if (OPENSSL_VERSION_NUMBER >= 0x10100000L) && !defined(OPENSSL_NO_EC)
+#if !defined(OPENSSL_NO_EC)
     return wrapEvpPrivateKey(EVP_EC_gen(curve));
 #else
-    Limelog("Custom client key algorithm EC requires OpenSSL 1.1+\n");
+    Limelog("Custom client key algorithm EC is not supported by this OpenSSL build\n");
     return NULL;
 #endif
 }
@@ -1300,11 +1320,7 @@ static bool addCertExtension(X509* cert, X509V3_CTX* ctx, int nid, const char* v
     X509_EXTENSION* ext;
     int added;
 
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    ext = X509V3_EXT_nconf_nid(NULL, ctx, nid, (char*)value);
-#else
     ext = X509V3_EXT_nconf_nid(NULL, ctx, nid, value);
-#endif
     if (ext == NULL) {
         return false;
     }
@@ -1569,6 +1585,480 @@ bool PltVerifySignature(PPLT_CERT cert,
 
     EVP_PKEY_free(pubKey);
     return verified;
+}
+
+static bool isSingleSelfSignedCert(X509* leafCert, STACK_OF(X509)* chain) {
+    int chainLen = (chain != NULL) ? sk_X509_num(chain) : 1;
+    const X509_NAME* subject;
+    const X509_NAME* issuer;
+    EVP_PKEY* pubKey;
+    bool selfSigned;
+
+    if (chainLen != 1) {
+        return false;
+    }
+
+    subject = X509_get_subject_name(leafCert);
+    issuer = X509_get_issuer_name(leafCert);
+    if (subject == NULL || issuer == NULL || X509_NAME_cmp(issuer, subject) != 0) {
+        return false;
+    }
+
+    pubKey = X509_get_pubkey(leafCert);
+    if (pubKey == NULL) {
+        return false;
+    }
+
+    selfSigned = (X509_verify(leafCert, pubKey) == 1);
+    EVP_PKEY_free(pubKey);
+    return selfSigned;
+}
+
+static char* serializeCertChainPem(X509* leafCert, STACK_OF(X509)* chain) {
+    BIO* bio = BIO_new(BIO_s_mem());
+    char* pem = NULL;
+
+    if (bio == NULL) {
+        return NULL;
+    }
+
+    if (chain != NULL && sk_X509_num(chain) > 0) {
+        int count = sk_X509_num(chain);
+        for (int i = 0; i < count; i++) {
+            X509* cert = sk_X509_value(chain, i);
+            if (cert == NULL || PEM_write_bio_X509(bio, cert) != 1) {
+                BIO_free(bio);
+                return NULL;
+            }
+        }
+    }
+    else {
+        if (PEM_write_bio_X509(bio, leafCert) != 1) {
+            BIO_free(bio);
+            return NULL;
+        }
+    }
+
+    pem = copyBioToString(bio);
+    BIO_free(bio);
+    return pem;
+}
+
+static int hostMatchOnlyVerifyCb(int ok, X509_STORE_CTX* ctx) {
+    if (!ok) {
+        int err = X509_STORE_CTX_get_error(ctx);
+        if (err == X509_V_ERR_HOSTNAME_MISMATCH || err == X509_V_ERR_IP_ADDRESS_MISMATCH) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int certMatchesHost(X509* leafCert, STACK_OF(X509)* chain, const char* verifyHost, bool verifyHostIsIp) {
+    X509_STORE* store = NULL;
+    X509_STORE_CTX* ctx = NULL;
+    X509_VERIFY_PARAM* param;
+    int verifyResult;
+    int result = PLT_TLS_PROBE_CRYPTO_ERROR;
+
+    if (verifyHost == NULL || verifyHost[0] == '\0') {
+        return PLT_TLS_PROBE_HOST_MISMATCH;
+    }
+
+    store = X509_STORE_new();
+    ctx = X509_STORE_CTX_new();
+    if (store == NULL || ctx == NULL || X509_STORE_CTX_init(ctx, store, leafCert, chain) != 1) {
+        goto cleanup;
+    }
+
+    param = X509_STORE_CTX_get0_param(ctx);
+    if (param == NULL) {
+        goto cleanup;
+    }
+
+    if (verifyHostIsIp) {
+        if (X509_VERIFY_PARAM_set1_ip_asc(param, verifyHost) != 1) {
+            goto cleanup;
+        }
+    }
+    else {
+        X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+        if (X509_VERIFY_PARAM_set1_host(param, verifyHost, strlen(verifyHost)) != 1) {
+            goto cleanup;
+        }
+    }
+
+    X509_STORE_CTX_set_verify_cb(ctx, hostMatchOnlyVerifyCb);
+    verifyResult = X509_verify_cert(ctx);
+    if (verifyResult == 1) {
+        result = PLT_TLS_PROBE_OK;
+    }
+    else if (verifyResult == 0) {
+        int err = X509_STORE_CTX_get_error(ctx);
+        if (err == X509_V_ERR_HOSTNAME_MISMATCH || err == X509_V_ERR_IP_ADDRESS_MISMATCH) {
+            result = PLT_TLS_PROBE_HOST_MISMATCH;
+        }
+    }
+
+cleanup:
+    X509_STORE_CTX_free(ctx);
+    X509_STORE_free(store);
+    ERR_clear_error();
+    return result;
+}
+
+static int inspectPeerCertChain(X509* leafCert,
+                                STACK_OF(X509)* chain,
+                                const char* verifyHost,
+                                bool verifyHostIsIp,
+                                bool* isSelfSigned,
+                                unsigned char* spkiSha256,
+                                size_t* spkiSha256Length,
+                                char** outChainPem) {
+    unsigned char* spkiDer = NULL;
+    char* chainPem = NULL;
+
+    *isSelfSigned = false;
+    *spkiSha256Length = 0;
+    *outChainPem = NULL;
+
+    if (isSingleSelfSignedCert(leafCert, chain)) {
+#if (OPENSSL_VERSION_NUMBER >= 0x30000000L)
+        const X509_PUBKEY* xpk = X509_get_X509_PUBKEY(leafCert);
+#else
+        X509_PUBKEY* xpk = X509_get_X509_PUBKEY(leafCert);
+#endif
+        int spkiLen = (xpk != NULL) ? i2d_X509_PUBKEY(xpk, NULL) : -1;
+        unsigned char* derPtr;
+
+        if (spkiLen <= 0) {
+            return PLT_TLS_PROBE_CRYPTO_ERROR;
+        }
+
+        spkiDer = malloc((size_t)spkiLen);
+        if (spkiDer == NULL) {
+            return PLT_TLS_PROBE_CRYPTO_ERROR;
+        }
+
+        derPtr = spkiDer;
+        if (i2d_X509_PUBKEY(xpk, &derPtr) != spkiLen ||
+            !PltHashData(HASH_ALGORITHM_SHA256, spkiDer, (size_t)spkiLen, spkiSha256, spkiSha256Length)) {
+            free(spkiDer);
+            return PLT_TLS_PROBE_CRYPTO_ERROR;
+        }
+
+        free(spkiDer);
+        *isSelfSigned = true;
+    }
+    else if (verifyHost != NULL) {
+        int matchStatus = certMatchesHost(leafCert, chain, verifyHost, verifyHostIsIp);
+        if (matchStatus != PLT_TLS_PROBE_OK) {
+            return matchStatus;
+        }
+    }
+
+    chainPem = serializeCertChainPem(leafCert, chain);
+    if (chainPem == NULL) {
+        return PLT_TLS_PROBE_CRYPTO_ERROR;
+    }
+
+    *outChainPem = chainPem;
+    return PLT_TLS_PROBE_OK;
+}
+
+static bool configureClientCredentials(SSL_CTX* sslCtx,
+                                       const char* clientCertPem,
+                                       const char* clientKeyPem) {
+    BIO* certBio = NULL;
+    BIO* keyBio = NULL;
+    X509* leafCert = NULL;
+    EVP_PKEY* privateKey = NULL;
+    size_t certLen;
+    size_t keyLen;
+    bool success = false;
+
+    if (clientCertPem == NULL || clientCertPem[0] == '\0' ||
+        clientKeyPem == NULL || clientKeyPem[0] == '\0') {
+        return false;
+    }
+
+    certLen = strlen(clientCertPem);
+    keyLen = strlen(clientKeyPem);
+    if (certLen > (size_t)INT_MAX || keyLen > (size_t)INT_MAX) {
+        return false;
+    }
+
+    certBio = createBioFromBuffer(clientCertPem, certLen);
+    keyBio = createBioFromBuffer(clientKeyPem, keyLen);
+    if (certBio == NULL || keyBio == NULL) {
+        goto cleanup;
+    }
+
+    ERR_clear_error();
+    leafCert = PEM_read_bio_X509(certBio, NULL, NULL, NULL);
+    if (leafCert == NULL || SSL_CTX_use_certificate(sslCtx, leafCert) != 1) {
+        goto cleanup;
+    }
+
+    // Load any intermediate certificates in the client cert chain
+    for (;;) {
+        X509* extraCert = PEM_read_bio_X509(certBio, NULL, NULL, NULL);
+        if (extraCert == NULL) {
+            unsigned long err = ERR_peek_last_error();
+            if (ERR_GET_LIB(err) == ERR_LIB_PEM &&
+                ERR_GET_REASON(err) == PEM_R_NO_START_LINE) {
+                ERR_clear_error();
+                break;
+            }
+            goto cleanup;
+        }
+
+        // SSL_CTX_add_extra_chain_cert() takes ownership of extraCert on success
+        if (SSL_CTX_add_extra_chain_cert(sslCtx, extraCert) != 1) {
+            X509_free(extraCert);
+            goto cleanup;
+        }
+    }
+
+    privateKey = PEM_read_bio_PrivateKey(keyBio, NULL, NULL, (void*)"");
+    if (privateKey == NULL ||
+        SSL_CTX_use_PrivateKey(sslCtx, privateKey) != 1 ||
+        SSL_CTX_check_private_key(sslCtx) != 1) {
+        goto cleanup;
+    }
+
+    success = true;
+
+cleanup:
+    EVP_PKEY_free(privateKey);
+    X509_free(leafCert);
+    BIO_free_all(keyBio);
+    BIO_free_all(certBio);
+    ERR_clear_error();
+    return success;
+}
+
+int PltProbeServerTlsIdentity(SOCKET sock,
+                              const char* sniHost,
+                              const char* verifyHost,
+                              bool verifyHostIsIp,
+                              const char* clientCertPem,
+                              const char* clientKeyPem,
+                              uint32_t timeoutMs,
+                              bool* isSelfSigned,
+                              unsigned char* spkiSha256,
+                              size_t* spkiSha256Length,
+                              char** peerCertChainPem) {
+    SSL_CTX* sslCtx = NULL;
+    SSL* ssl = NULL;
+    X509* leafCert = NULL;
+    uint64_t deadlineMs;
+    int result = PLT_TLS_PROBE_TLS_FAILED;
+
+    LC_ASSERT(sock != INVALID_SOCKET);
+    LC_ASSERT(clientCertPem != NULL && clientCertPem[0] != '\0');
+    LC_ASSERT(clientKeyPem != NULL && clientKeyPem[0] != '\0');
+    LC_ASSERT(isSelfSigned != NULL);
+    LC_ASSERT(spkiSha256 != NULL);
+    LC_ASSERT(spkiSha256Length != NULL);
+    LC_ASSERT(peerCertChainPem != NULL);
+
+    *isSelfSigned = false;
+    *spkiSha256Length = 0;
+    *peerCertChainPem = NULL;
+
+    if (sock == INVALID_SOCKET || (uint64_t)sock > (uint64_t)INT_MAX) {
+        return PLT_TLS_PROBE_TLS_FAILED;
+    }
+
+    sslCtx = SSL_CTX_new(TLS_client_method());
+    if (sslCtx == NULL) {
+        return PLT_TLS_PROBE_CRYPTO_ERROR;
+    }
+
+    // Do not perform CA verification here; callers verify CA trust when needed.
+    // Disabling anonymous/null ciphers guarantees the server must prove
+    // possession of the private key matching its leaf certificate during the
+    // TLS handshake.
+    SSL_CTX_set_verify(sslCtx, SSL_VERIFY_NONE, NULL);
+    SSL_CTX_set_options(sslCtx, SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3);
+    if (SSL_CTX_set_cipher_list(sslCtx, "DEFAULT:!aNULL:!eNULL") != 1) {
+        result = PLT_TLS_PROBE_CRYPTO_ERROR;
+        goto cleanup;
+    }
+
+    if (!configureClientCredentials(sslCtx, clientCertPem, clientKeyPem)) {
+        result = PLT_TLS_PROBE_CRYPTO_ERROR;
+        goto cleanup;
+    }
+
+    ssl = SSL_new(sslCtx);
+    if (ssl == NULL) {
+        result = PLT_TLS_PROBE_CRYPTO_ERROR;
+        goto cleanup;
+    }
+
+#ifdef SSL_CTRL_SET_TLSEXT_HOSTNAME
+    if (sniHost != NULL && sniHost[0] != '\0') {
+        if (SSL_set_tlsext_host_name(ssl, sniHost) != 1) {
+            result = PLT_TLS_PROBE_CRYPTO_ERROR;
+            goto cleanup;
+        }
+    }
+#else
+    (void)sniHost;
+#endif
+
+    if (setSocketNonBlocking(sock, true) != 0) {
+        result = PLT_TLS_PROBE_TLS_FAILED;
+        goto cleanup;
+    }
+
+    if (SSL_set_fd(ssl, (int)sock) != 1) {
+        result = PLT_TLS_PROBE_TLS_FAILED;
+        goto cleanup;
+    }
+
+    deadlineMs = LiGetMillis() + timeoutMs;
+    for (;;) {
+        ERR_clear_error();
+        int ret = SSL_connect(ssl);
+        if (ret == 1) {
+            break;
+        }
+
+        int sslErr = SSL_get_error(ssl, ret);
+        if (sslErr != SSL_ERROR_WANT_READ && sslErr != SSL_ERROR_WANT_WRITE) {
+            Limelog("TLS handshake failed: SSL error %d\n", sslErr);
+            result = PLT_TLS_PROBE_TLS_FAILED;
+            goto cleanup;
+        }
+
+        uint64_t now = LiGetMillis();
+        if (now >= deadlineMs) {
+            Limelog("TLS handshake timed out\n");
+            result = PLT_TLS_PROBE_TLS_FAILED;
+            goto cleanup;
+        }
+
+        uint64_t remaining = deadlineMs - now;
+        int pollTimeoutMs = (remaining > (uint64_t)INT_MAX) ? INT_MAX : (int)remaining;
+        struct pollfd pfd;
+
+        pfd.fd = sock;
+        pfd.events = (sslErr == SSL_ERROR_WANT_READ) ? POLLIN : POLLOUT;
+        pfd.revents = 0;
+
+        int pollRet = pollSockets(&pfd, 1, pollTimeoutMs);
+        if (pollRet <= 0) {
+            Limelog("TLS handshake poll failed or timed out: %d\n", pollRet);
+            result = PLT_TLS_PROBE_TLS_FAILED;
+            goto cleanup;
+        }
+    }
+
+#if (OPENSSL_VERSION_NUMBER >= 0x30000000L)
+    leafCert = SSL_get1_peer_certificate(ssl);
+#else
+    leafCert = SSL_get_peer_certificate(ssl);
+#endif
+    if (leafCert == NULL) {
+        Limelog("Server did not present a certificate during TLS handshake\n");
+        result = PLT_TLS_PROBE_TLS_FAILED;
+        goto cleanup;
+    }
+
+    result = inspectPeerCertChain(leafCert,
+                                  SSL_get_peer_cert_chain(ssl),
+                                  verifyHost,
+                                  verifyHostIsIp,
+                                  isSelfSigned,
+                                  spkiSha256,
+                                  spkiSha256Length,
+                                  peerCertChainPem);
+
+    // Best-effort polite TLS close notification
+    SSL_shutdown(ssl);
+
+cleanup:
+    X509_free(leafCert);
+    SSL_free(ssl);
+    SSL_CTX_free(sslCtx);
+    ERR_clear_error();
+    return result;
+}
+
+int PltInspectCertChainPem(const char* certChainPem,
+                           size_t certChainPemLength,
+                           const char* verifyHost,
+                           bool verifyHostIsIp,
+                           bool* isSelfSigned,
+                           unsigned char* spkiSha256,
+                           size_t* spkiSha256Length,
+                           char** normalizedCertChainPem) {
+    BIO* bio = NULL;
+    STACK_OF(X509)* chain = NULL;
+    int result = PLT_TLS_PROBE_CRYPTO_ERROR;
+
+    LC_ASSERT(isSelfSigned != NULL);
+    LC_ASSERT(spkiSha256 != NULL);
+    LC_ASSERT(spkiSha256Length != NULL);
+    LC_ASSERT(normalizedCertChainPem != NULL);
+
+    *isSelfSigned = false;
+    *spkiSha256Length = 0;
+    *normalizedCertChainPem = NULL;
+
+    if (certChainPem == NULL || certChainPemLength == 0 || certChainPemLength > (size_t)INT_MAX) {
+        return PLT_TLS_PROBE_CRYPTO_ERROR;
+    }
+
+    bio = createBioFromBuffer(certChainPem, certChainPemLength);
+    chain = sk_X509_new_null();
+    if (bio == NULL || chain == NULL) {
+        goto cleanup;
+    }
+
+    ERR_clear_error();
+    for (;;) {
+        X509* cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
+        if (cert == NULL) {
+            unsigned long err = ERR_peek_last_error();
+            if (sk_X509_num(chain) > 0 &&
+                ERR_GET_LIB(err) == ERR_LIB_PEM &&
+                ERR_GET_REASON(err) == PEM_R_NO_START_LINE) {
+                ERR_clear_error();
+                break;
+            }
+            ERR_clear_error();
+            goto cleanup;
+        }
+
+        if (!sk_X509_push(chain, cert)) {
+            X509_free(cert);
+            goto cleanup;
+        }
+    }
+
+    if (sk_X509_num(chain) == 0) {
+        goto cleanup;
+    }
+
+    result = inspectPeerCertChain(sk_X509_value(chain, 0),
+                                  chain,
+                                  verifyHost,
+                                  verifyHostIsIp,
+                                  isSelfSigned,
+                                  spkiSha256,
+                                  spkiSha256Length,
+                                  normalizedCertChainPem);
+
+cleanup:
+    if (chain != NULL) {
+        sk_X509_pop_free(chain, X509_free);
+    }
+    BIO_free_all(bio);
+    return result;
 }
 
 #endif
