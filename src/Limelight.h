@@ -1480,9 +1480,9 @@ typedef struct _CLIENT_KEYPAIR {
 } CLIENT_KEYPAIR, *PCLIENT_KEYPAIR;
 
 typedef struct _CLIENT_KEYPAIR_CONFIG {
-    // Optional; defaults to "RSA". Supported values include "RSA", "EC"/"ECDSA"
-    // (OpenSSL 1.1+), or any OpenSSL 3.0+ EVP_PKEY_Q_keygen algorithm name
-    // (e.g., "ED25519", "ML-DSA-65" on OpenSSL 3.5+).
+    // Optional; defaults to "RSA". Supported values include "RSA", "EC"/"ECDSA",
+    // or any OpenSSL 3.0+ EVP_PKEY_Q_keygen algorithm name (e.g., "ED25519",
+    // "ML-DSA-65" on OpenSSL 3.5+).
     //
     // When compiled with OpenSSL 4.0 and later, ML-DSA private keys default to
     // the more compatible "seed" form. OpenSSL 3.x will write keys in "both"
@@ -1532,6 +1532,16 @@ typedef struct _PAIRING_CONFIG {
     // Skipping /serverinfo also skips GFE MJOLNIR detection, so callers providing
     // appVersion must pass the appropriate uniqueId for GFE vs Sunshine.
     const char* appVersion;
+
+    // Optional server identity verification.
+    // If expectedServerId is provided, pairing verifies that the server's
+    // plaincert matches expectedServerId immediately upon receiving it
+    // (aborting with /unpair and LI_PS_SERVER_ID_MISMATCH if it does not).
+    // serverAddress and httpsPort are required if expectedServerId is a
+    // CA-issued server ID (LI_SID_PREFIX_CA).
+    const char* expectedServerId;
+    const char* serverAddress;
+    uint16_t httpsPort;
 } PAIRING_CONFIG, *PPAIRING_CONFIG;
 
 PPAIRING_CONTEXT LiAllocatePairingContext(const PAIRING_CONFIG* config);
@@ -1544,15 +1554,21 @@ typedef struct _HTTP_REQUEST_DATA {
     // URL-encoded query string without leading '?' (may be NULL if empty)
     const char* query;
 
-    // If true, send over HTTPS to the host's HTTPS port using mTLS and the
-    // pinned certificate from unverifiedCertPem. If false, send over HTTP to
-    // the host's HTTP port.
+    // If true, send over HTTPS to the host's HTTPS port using mTLS. If
+    // unverifiedCertPem is non-NULL, temporarily pin it for TLS verification
+    // of the request; if NULL (CA-issued cert), enforce standard OS CA and
+    // hostname validation instead. If false, send over HTTP to the host's
+    // HTTP port.
     bool useHttps;
 
     // When populated on an HTTPS request (useHttps == true), the client
-    // should temporarily pin this cert for TLS verification of the request.
-    // It should NOT permanently trust this cert until pairing completes
-    // with LI_PS_OK.
+    // should temporarily pin this self-signed cert for TLS verification of
+    // the request. It should NOT permanently trust this cert until pairing
+    // completes with LI_PS_OK.
+    //
+    // When NULL on an HTTPS request (CA-issued cert), the client should
+    // enforce full OS CA and hostname validation and must NOT pin a server
+    // certificate when pairing completes.
     //
     // For all HTTPS requests, the client must also present its own
     // client certificate and private key (mTLS).
@@ -1578,6 +1594,7 @@ typedef struct _HTTP_REQUEST_DATA {
 #define LI_PS_MISSING_RESP        -5
 #define LI_PS_ALREADY_IN_PROGRESS -6
 #define LI_PS_SERVER_ERROR        -7
+#define LI_PS_SERVER_ID_MISMATCH  -8
 
 // This function runs the pairing state machine.
 //
@@ -1597,6 +1614,85 @@ typedef struct _HTTP_REQUEST_DATA {
 int LiNextPairingStep(PPAIRING_CONTEXT ctx, PHTTP_REQUEST_DATA* nextRequest, const uint8_t* prevBody, size_t prevBodyLength);
 
 void LiFreeHttpRequestData(PHTTP_REQUEST_DATA data);
+
+// Status codes returned by LiFetchServerIdentity() and LiComputeServerIdentityFromCert().
+// Non-negative values indicate success (*identity is populated and must be
+// freed with LiFreeServerIdentity()). Negative values indicate failure.
+#define LI_SID_OK              0  // Single self-signed cert; serverId is "spki-" + SHA-256 hex of SPKI
+#define LI_SID_VERIFY_TRUST    1  // CA-issued cert; caller must verify CA trust before persisting serverId ("ca-" + SHA-256 hex)
+#define LI_SID_FAILED         -1  // Invalid arguments, allocation failure, or unsupported crypto backend
+#define LI_SID_CONNECT_FAILED -2  // DNS resolution or TCP connect failed or timed out
+#define LI_SID_TLS_FAILED     -3  // TLS handshake failed or timed out
+#define LI_SID_CRYPTO_ERROR   -4  // Certificate inspection or hashing failed
+#define LI_SID_HOST_MISMATCH  -5  // CA-issued certificate SAN/subject does not match the provided address
+
+#define LI_SID_PREFIX_SPKI "spki-"
+#define LI_SID_PREFIX_CA   "ca-"
+
+typedef struct _SERVER_IDENTITY {
+    // Deterministic local ID string for indexing this host:
+    // - On LI_SID_OK (single self-signed leaf cert): LI_SID_PREFIX_SPKI followed
+    //   by the lowercase hex SHA-256 of the leaf certificate's DER-encoded
+    //   SubjectPublicKeyInfo.
+    // - On LI_SID_VERIFY_TRUST (CA-issued cert): LI_SID_PREFIX_CA followed by
+    //   the lowercase hex SHA-256 derived from the canonicalized server address
+    //   and HTTPS port.
+    const char* serverId;
+
+    // PEM-encoded certificate chain presented by the server (leaf certificate
+    // first, followed by any intermediate certificates). On LI_SID_VERIFY_TRUST,
+    // the caller must verify this chain against its platform/OS CA trust store
+    // and target address before persisting or trusting serverId.
+    const char* peerCertChainPem;
+} SERVER_IDENTITY, *PSERVER_IDENTITY;
+
+typedef struct _SERVER_IDENTITY_CONFIG {
+    // Unbracketed server IP address (IPv4 or IPv6 literal) or DNS hostname.
+    const char* address;
+
+    // Server HTTPS port (from /serverinfo HttpsPort).
+    uint16_t httpsPort;
+
+    // Total timeout in milliseconds for TCP connect and TLS handshake (0 = 5000 ms).
+    uint32_t timeoutMs;
+
+    // Required PEM-encoded client certificate (or chain) and matching private key
+    // to present if the server requests mTLS client authentication.
+    const char* clientCertPem;
+    const char* clientKeyPem;
+} SERVER_IDENTITY_CONFIG, *PSERVER_IDENTITY_CONFIG;
+
+// Connects to the server's HTTPS port, completes a TLS handshake to prove the
+// server possesses the private key for its leaf certificate, and computes a
+// deterministic local ID string for indexing the host.
+//
+// This function does NOT validate CA trust. On LI_SID_VERIFY_TRUST, the caller
+// must validate identity->peerCertChainPem against its CA trust store and the
+// server address before persisting identity->serverId.
+//
+// This function is thread-safe. On non-negative return, *identity must be freed
+// by calling LiFreeServerIdentity().
+int LiFetchServerIdentity(const SERVER_IDENTITY_CONFIG* config, PSERVER_IDENTITY* identity);
+
+// Computes a SERVER_IDENTITY offline from a PEM-encoded server certificate
+// (or certificate chain, leaf certificate first) without opening a network
+// connection. Useful for migrating previously pinned server certificates or
+// verifying that a pairing certificate matches a discovered server identity.
+//
+// - certChainPem: required; PEM-encoded leaf certificate (and optional intermediates).
+// - address: optional; required if the certificate is CA-issued (may be NULL
+//   when only self-signed certificates are expected).
+// - httpsPort: optional; required if the certificate is CA-issued (may be 0
+//   when only self-signed certificates are expected).
+// - identity: receives the allocated SERVER_IDENTITY on non-negative return.
+//
+// Returns LI_SID_OK for a single self-signed cert, LI_SID_VERIFY_TRUST for a
+// CA-issued cert (when address and httpsPort are provided), or a negative
+// LI_SID_* error code. On non-negative return, *identity must be freed by
+// calling LiFreeServerIdentity().
+int LiComputeServerIdentityFromCert(const char* certChainPem, const char* address, uint16_t httpsPort, PSERVER_IDENTITY* identity);
+
+void LiFreeServerIdentity(PSERVER_IDENTITY identity);
 
 #ifdef __cplusplus
 }
