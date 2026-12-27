@@ -95,3 +95,12 @@ target_include_directories(moonlight-common-c SYSTEM PRIVATE
 )
 
 target_compile_definitions(moonlight-common-c PRIVATE HAS_SOCKLEN_T)
+
+if (BUILD_TESTING AND CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
+  enable_testing()
+  add_executable(test_touch_state_order tests/test_touch_state_order.c)
+  target_include_directories(test_touch_state_order PRIVATE $<TARGET_PROPERTY:moonlight-common-c,INCLUDE_DIRECTORIES>)
+  target_compile_definitions(test_touch_state_order PRIVATE $<TARGET_PROPERTY:moonlight-common-c,COMPILE_DEFINITIONS>)
+  target_link_libraries(test_touch_state_order PRIVATE moonlight-common-c enet)
+  add_test(NAME touch_state_order COMMAND test_touch_state_order)
+endif()

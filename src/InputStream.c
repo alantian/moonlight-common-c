@@ -1063,40 +1063,23 @@ static int sendControllerEventInternal(uint8_t controllerNumber, uint16_t active
     holder->packet.multiController.rightStickY = LE16(rightStickY);
 
     if (enqueueHolder) {
-        // Make this new packet holder the current enqueued packet
-        currentQueuedControllerPacket[controllerNumber] = holder;
-    }
-
-    // We can unlock the batched input mutex before enqueuing the new holder because
-    // the input thread only cares if currentQueuedControllerPacket is equal to the
-    // holder it's currently processing. Since it cannot be processing the holder
-    // until we enqueue it, there's no risk here of it processing/freeing the
-    // holder when we're still touching it.
-    //
-    // Unlocking early saves a context switch in the common case where the newly
-    // queued packet wakes up the input thread which then immediately blocks on
-    // the batched input mutex until this thread runs again to release it.
-    PltUnlockMutex(&batchedInputMutex);
-
-    if (enqueueHolder) {
-        // Enqueue the new packet holder
+        // Publish a batch only once it has a position in the queue. Otherwise
+        // a concurrent touch could overtake it, or a sender could update a
+        // holder which the queue ultimately rejects.
         err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
-        if (err != LBQ_SUCCESS) {
-            LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
-            Limelog("Input queue reached maximum size limit\n");
-
-            PltLockMutex(&batchedInputMutex);
-            if (currentQueuedControllerPacket[controllerNumber] == holder) {
-                currentQueuedControllerPacket[controllerNumber] = NULL;
-            }
-            PltUnlockMutex(&batchedInputMutex);
-
-            freePacketHolder(holder);
+        if (err == LBQ_SUCCESS) {
+            currentQueuedControllerPacket[controllerNumber] = holder;
         }
     }
     else {
-        // The packet holder we updated was already enqueued
         err = 0;
+    }
+    PltUnlockMutex(&batchedInputMutex);
+
+    if (enqueueHolder && err != LBQ_SUCCESS) {
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
+        Limelog("Input queue rejected controller packet\n");
+        freePacketHolder(holder);
     }
 
     return err;
