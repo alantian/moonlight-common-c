@@ -7,7 +7,7 @@
 // right behind it. Drive the real producers and the real sender and read the order
 // the packets leave in.
 #include "../src/Limelight-internal.h"
-static int hookSend(unsigned char*, int, uint8_t, uint32_t, bool);
+static int hookSend(unsigned char*, unsigned int, uint8_t, uint32_t, bool);
 #define sendInputPacketOnControlStream hookSend
 #include "../src/InputStream.c"
 #undef sendInputPacketOnControlStream
@@ -22,10 +22,10 @@ typedef struct {
 static SENT_PACKET sent[16];
 static int sends, checks, failures;
 
-static int hookSend(unsigned char* data, int length, uint8_t channel, uint32_t flags, bool more) {
+static int hookSend(unsigned char* data, unsigned int length, uint8_t channel, uint32_t flags, bool more) {
     NV_INPUT_HEADER header;
     (void)channel; (void)flags; (void)more;
-    if (sends >= 16 || length < (int)sizeof(header)) {
+    if (sends >= 16 || length < sizeof(header)) {
         return 0;
     }
     memcpy(&header, data, sizeof(header));
