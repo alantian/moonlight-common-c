@@ -1527,7 +1527,7 @@ int LiSendControllerTouchEvent2(uint8_t controllerNumber, uint8_t eventType, uin
     PltUnlockMutex(&batchedInputMutex);
 
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }
