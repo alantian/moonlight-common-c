@@ -161,3 +161,30 @@ if (BUILD_ABI_REGRESSION_TESTS)
   target_link_libraries(test_touch_state_order PRIVATE moonlight-common-c enet)
   add_test(NAME touch_state_order COMMAND test_touch_state_order)
 endif()
+
+if (BUILD_ABI_REGRESSION_TESTS)
+  add_executable(test_rtp_video_queue_rs_cache
+    tests/test_rtp_video_queue_rs_cache.c
+    nanors/rs.c
+    nanors/deps/obl/oblas_common.c
+    nanors/deps/obl/oblas_lite.c
+  )
+  target_include_directories(test_rtp_video_queue_rs_cache PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/enet/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/nanors
+    ${CMAKE_CURRENT_SOURCE_DIR}/nanors/deps
+    ${CMAKE_CURRENT_SOURCE_DIR}/nanors/deps/obl
+  )
+  if(MSVC)
+    target_compile_options(test_rtp_video_queue_rs_cache PRIVATE /W3 /wd4100 /wd4232 /wd5105 /WX /experimental:c11atomics)
+  elseif(NOT MINGW)
+    target_compile_options(test_rtp_video_queue_rs_cache PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+  endif()
+  if("${BUILD_TYPE}" STREQUAL "XDEBUG")
+    target_compile_definitions(test_rtp_video_queue_rs_cache PRIVATE LC_DEBUG)
+  else()
+    target_compile_definitions(test_rtp_video_queue_rs_cache PRIVATE NDEBUG)
+  endif()
+  add_test(NAME test_rtp_video_queue_rs_cache COMMAND test_rtp_video_queue_rs_cache)
+endif()

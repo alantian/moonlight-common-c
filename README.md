@@ -9,6 +9,8 @@ used by [alantian/moonlight-qt](https://github.com/alantian/moonlight-qt) and
 
 ## What this fork adds over upstream
 
+- Video FEC reuses the Reed–Solomon codec while both shard counts match ([upstream PR #186](https://github.com/moonlight-stream/moonlight-common-c/pull/186)).
+
 - Controller state updates preserve the order of queued touch events on the same controller ([jlobue10](https://github.com/jlobue10/moonlight-common-c/commit/362c6f54)).
 - PyroWave negotiation, DualSense haptic/speaker PCM, Steam Controller (2026) and capture-timing protocol support — merged from [Nonary/moonlight-common-c](https://github.com/Nonary/moonlight-common-c)
 - PyroWave moved off upstream's MPEG-2/H.263+ wire values and negotiated only when the host's RTSP DESCRIBE advertises it
