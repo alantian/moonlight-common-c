@@ -11,6 +11,7 @@
     } \
 } while (0)
 
+int NegotiatedVideoFormat = VIDEO_FORMAT_H264;
 int AppVersionQuad[4] = {7, 1, 431, 0};
 STREAM_CONFIGURATION StreamConfig = {.packetSize = 1392};
 CONNECTION_LISTENER_CALLBACKS ListenerCallbacks;

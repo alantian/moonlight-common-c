@@ -157,8 +157,7 @@ if (BUILD_ABI_REGRESSION_TESTS)
   add_test(NAME connection_listener_callbacks_v1_layout COMMAND test_connection_listener_callbacks_v1_layout)
 endif()
 
-include(CTest)
-if (BUILD_TESTING AND CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
+if (BUILD_ABI_REGRESSION_TESTS)
   add_executable(test_rtp_video_queue_rs_cache
     tests/test_rtp_video_queue_rs_cache.c
     nanors/rs.c
